@@ -4,10 +4,59 @@ declare(strict_types=1);
 
 namespace Componenta\Cycle\Tests;
 
+use Componenta\Config\ConfigFactory;
+use Componenta\Config\ConfigKey;
+use Componenta\Config\Environment;
+use Componenta\Cycle\ConfigProvider;
 use Componenta\Cycle\Typecast\UuidTypecast;
 use Componenta\Identity\Uuid;
 use Componenta\Identity\UuidFactory;
 use Componenta\Identity\UuidFactoryInterface;
+use Psr\Container\ContainerInterface;
+use RuntimeException;
+
+function configuredUuidTypecast(ContainerInterface $container): UuidTypecast
+{
+    $composition = (new ConfigFactory())->create(new Environment([]), new ConfigProvider());
+    $factory = $composition->dependencies->sections[ConfigKey::FACTORIES][UuidTypecast::class];
+
+    return $factory($container);
+}
+
+it('uses scalar rules and existing UUID values without resolving the UUID factory', function (): void {
+    $failure = new RuntimeException('The configured UUID factory is unavailable.');
+    $container = $this->createMock(ContainerInterface::class);
+    $container->expects($this->once())->method('has')->with(UuidFactoryInterface::class)->willReturn(true);
+    $container->expects($this->once())->method('get')->with(UuidFactoryInterface::class)->willThrowException($failure);
+
+    $typecast = configuredUuidTypecast($container);
+    expect($typecast->setRules(['id' => 'int']))->toBe(['id' => 'int'])
+        ->and($typecast->cast(['id' => 7]))->toBe(['id' => 7]);
+
+    $uuid = Uuid::fromString('018f0000-0000-7000-8000-000000000001');
+    $typecast->setRules(['token' => 'uuid']);
+    expect($typecast->cast(['token' => null]))->toBe(['token' => null])
+        ->and($typecast->cast(['token' => $uuid]))->toBe(['token' => $uuid])
+        ->and($typecast->uncast(['token' => $uuid]))->toBe(['token' => $uuid->bytes]);
+
+    $this->expectExceptionObject($failure);
+    $typecast->cast(['token' => $uuid->bytes]);
+});
+
+it('resolves and reuses the configured factory on UUID hydration', function (): void {
+    $text = '018f0000-0000-7000-8000-000000000001';
+    $uuid = Uuid::fromString($text);
+    $factory = $this->createMock(UuidFactoryInterface::class);
+    $factory->expects($this->exactly(2))->method('fromBytes')->with($uuid->bytes)->willReturn($uuid);
+    $container = $this->createMock(ContainerInterface::class);
+    $container->expects($this->once())->method('has')->with(UuidFactoryInterface::class)->willReturn(true);
+    $container->expects($this->once())->method('get')->with(UuidFactoryInterface::class)->willReturn($factory);
+
+    $typecast = configuredUuidTypecast($container);
+    $typecast->setRules(['token' => 'uuid']);
+    expect($typecast->cast(['token' => $uuid->bytes]))->toBe(['token' => $uuid])
+        ->and($typecast->cast(['token' => $text]))->toBe(['token' => $uuid]);
+});
 
 it('accepts binary text hex and stream representations', function (): void {
     $typecast = new UuidTypecast(new UuidFactory());

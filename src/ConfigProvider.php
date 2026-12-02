@@ -15,6 +15,7 @@ use Componenta\Cycle\Factory\MigrationRepositoryFactory;
 use Componenta\Cycle\Factory\MigratorFactory;
 use Componenta\Cycle\Factory\ORMFactory;
 use Componenta\Cycle\Factory\SchemaFactory;
+use Componenta\Cycle\Internal\LazyUuidFactory;
 use Componenta\Cycle\Typecast\UuidTypecast;
 use Componenta\Identity\UuidFactory;
 use Componenta\Identity\UuidFactoryInterface;
@@ -50,9 +51,9 @@ class ConfigProvider extends \Componenta\Config\ConfigProvider
             CoreFactory::class => CoreFactoryFactory::class,
             SchemaInterface::class => SchemaFactory::class,
             UuidTypecast::class => static fn (ContainerInterface $container, array $context = []): UuidTypecast => new UuidTypecast(
-                $container->has(UuidFactoryInterface::class)
+                new LazyUuidFactory(static fn (): UuidFactoryInterface => $container->has(UuidFactoryInterface::class)
                     ? $container->get(UuidFactoryInterface::class)
-                    : new UuidFactory(),
+                    : new UuidFactory()),
                 binaryLob: in_array(($context['database'] ?? null)?->getType(), ['Postgres', 'SQLServer'], true),
             ),
 
