@@ -225,21 +225,7 @@ jobs:
           extensions: pdo_sqlite, mbstring, ctype
           coverage: none
           tools: composer:v2
-      # Test the exact coordinated dependency sources before their releases.
-      # These path repositories and aliases exist only in this CI workspace.
-      - uses: actions/checkout@v7
-        with:
-          repository: componenta/di
-          ref: e203077d12048936f078d37d1cf3badd661e1716
-          path: .ci/di
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: componenta/identity
-          ref: 3feb94e0d64956ecdf7b22abed4a8bd9f597abeb
-          path: .ci/identity
-          persist-credentials: false
-      - name: Resolve the next dependency combination
+      - name: Resolve released Config 4 and DI 6 dependencies
         shell: bash
         run: |
           set -euo pipefail
@@ -247,14 +233,6 @@ jobs:
           <?php
           $path = 'composer.json';
           $manifest = json_decode(file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
-          $manifest['repositories'] = [
-              ['type' => 'path', 'url' => '.ci/di', 'options' => [
-                  'versions' => ['componenta/di' => '6.0.0'], 'symlink' => false,
-              ]],
-              ['type' => 'path', 'url' => '.ci/identity', 'options' => [
-                  'versions' => ['componenta/identity' => '1.1.1'], 'symlink' => false,
-              ]],
-          ];
           $manifest['require']['componenta/config'] = '^4.0';
           $manifest['require']['componenta/di'] = '^6.0';
           $manifest['require']['componenta/identity'] = '^1.1.1';
