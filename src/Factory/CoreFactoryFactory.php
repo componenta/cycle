@@ -23,7 +23,7 @@ final class CoreFactoryFactory
 
         if ($bindings !== []) {
             foreach ($bindings as $binding) {
-                if (is_a($binding, TypecastInterface::class, true)) {
+                if (is_string($binding) && is_a($binding, TypecastInterface::class, true)) {
                     // Each ORM role receives a new rule-bearing handler.
                     $coreFactory->bind($binding, static function (
                         ?DatabaseInterface $database = null,
