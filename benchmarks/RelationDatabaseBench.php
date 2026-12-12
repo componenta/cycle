@@ -43,7 +43,7 @@ final class RelationDatabaseBench
         }
         $composition = (new ConfigFactory())->create(new Environment($settings), new ConfigProvider());
         $this->db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-            ->get(DatabaseManager::class)->database();
+            ->service(DatabaseManager::class)->database();
         $this->cleanup();
 
         $binary = $params['binary'];

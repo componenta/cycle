@@ -13,7 +13,7 @@ final class MigrationRepositoryFactory
     public function __invoke(ContainerValue $container): FileRepository
     {
         return new FileRepository(
-            $container->get(MigrationConfig::class),
+            $container->service(MigrationConfig::class),
         );
     }
 }

@@ -19,7 +19,7 @@ it('repeated fetches read the current relation selection', function (): void {
         new ConfigProvider(),
     );
     $container = (new ContainerFactory())->create($composition->config, $composition->dependencies);
-    $fetcher = new RelatedRowsFetcher($container->get(DatabaseManager::class)->database());
+    $fetcher = new RelatedRowsFetcher($container->service(DatabaseManager::class)->database());
     $query = (object) ['with' => 'tags'];
 
     expect($fetcher($query))->toBe([['id' => 1, 'relations' => ['tags']]]);

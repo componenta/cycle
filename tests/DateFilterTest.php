@@ -18,7 +18,7 @@ it('end date includes fractional seconds but excludes the following day', functi
         new ConfigProvider(),
     );
     $db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->get(DatabaseManager::class)->database();
+        ->service(DatabaseManager::class)->database();
     $query = $db->select('id')->from(new Fragment(
         "(SELECT 1 AS id, '2026-11-25 23:59:59.999999' AS created_at UNION ALL "
         . "SELECT 2, '2026-11-26 00:00:00' UNION ALL SELECT 3, '2026-11-25 00:00:00') AS items",

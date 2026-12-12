@@ -51,9 +51,10 @@ class ConfigProvider extends \Componenta\Config\ConfigProvider
             CoreFactory::class => CoreFactoryFactory::class,
             SchemaInterface::class => SchemaFactory::class,
             UuidTypecast::class => static fn (ContainerValue $container, array $context = []): UuidTypecast => new UuidTypecast(
-                new LazyUuidFactory(static fn (): UuidFactoryInterface => $container->has(UuidFactoryInterface::class)
-                    ? $container->get(UuidFactoryInterface::class)
-                    : new UuidFactory()),
+                new LazyUuidFactory(
+                    static fn (): UuidFactoryInterface => $container->findService(UuidFactoryInterface::class)
+                        ?? new UuidFactory(),
+                ),
                 binaryLob: in_array(($context['database'] ?? null)?->getType(), ['Postgres', 'SQLServer'], true),
             ),
 

@@ -46,7 +46,7 @@ function predicateFilterDatabase(): DatabaseInterface
     $composition = (new ConfigFactory())->create(new Environment($settings), new ConfigProvider());
 
     return (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->get(DatabaseManager::class)->database();
+        ->service(DatabaseManager::class)->database();
 }
 
 function predicateFilterQuery(DatabaseInterface $db): SelectQuery

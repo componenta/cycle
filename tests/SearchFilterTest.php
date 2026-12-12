@@ -27,7 +27,7 @@ function searchFilterDatabase(bool $useEnvironment = true): DatabaseInterface
     }
     $composition = (new ConfigFactory())->create(new Environment($settings), new ConfigProvider());
     return (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->get(DatabaseManager::class)->database();
+        ->service(DatabaseManager::class)->database();
 }
 
 it('preserves grouped search conditions and bound patterns on supported databases', function (

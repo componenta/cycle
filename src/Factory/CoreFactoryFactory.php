@@ -34,7 +34,7 @@ final class CoreFactoryFactory
                             ['database' => $database, 'schema' => $schema, 'role' => $role],
                             static fn (mixed $value): bool => $value !== null,
                         );
-                        return $container->get(FactoryInterface::class)->make($binding, $context);
+                        return $container->service(FactoryInterface::class)->make($binding, $context);
                     });
                 } else {
                     $coreFactory->bindSingleton($binding, static fn() => $container->get($binding));

@@ -17,9 +17,9 @@ final class MigratorFactory implements LazyServiceFactoryInterface
     public function __invoke(ContainerValue $container): Migrator
     {
         return new Migrator(
-            $container->get(MigrationConfig::class),
-            $container->get(DatabaseManager::class),
-            $container->get(RepositoryInterface::class),
+            $container->service(MigrationConfig::class),
+            $container->service(DatabaseManager::class),
+            $container->service(RepositoryInterface::class),
         );
     }
 
@@ -28,9 +28,9 @@ final class MigratorFactory implements LazyServiceFactoryInterface
         return $proxyFactory->makeLazy(
             Migrator::class,
             fn(object $instance) => $instance->__construct(
-                $container->get(MigrationConfig::class),
-                $container->get(DatabaseManager::class),
-                $container->get(RepositoryInterface::class),
+                $container->service(MigrationConfig::class),
+                $container->service(DatabaseManager::class),
+                $container->service(RepositoryInterface::class),
             ),
         );
     }

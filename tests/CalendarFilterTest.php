@@ -31,7 +31,7 @@ function calendarFilterDatabase(): DatabaseInterface
     $composition = (new ConfigFactory())->create(new Environment($settings), new ConfigProvider());
 
     return (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->get(DatabaseManager::class)->database();
+        ->service(DatabaseManager::class)->database();
 }
 
 it('applies calendar filters on every supported database', function (FilterInterface $filter, array $expected): void {

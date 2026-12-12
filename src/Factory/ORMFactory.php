@@ -26,9 +26,8 @@ final class ORMFactory implements LazyServiceFactoryInterface
 {
     public function __invoke(ContainerValue $container): ORM
     {
-        $collectionFactory = $container->has(CollectionFactoryInterface::class)
-            ? $container->get(CollectionFactoryInterface::class)
-            : new ArrayCollectionFactory();
+        $collectionFactory = $container->findService(CollectionFactoryInterface::class)
+            ?? new ArrayCollectionFactory();
 
         $additionalTypecasts = $container->config->array(ConfigKey::ROOT, [])[ConfigKey::TYPECAST_HANDLERS] ?? [];
         if (!is_array($additionalTypecasts) || !array_is_list($additionalTypecasts)) {
@@ -41,8 +40,8 @@ final class ORMFactory implements LazyServiceFactoryInterface
         }
 
         $factory = new Factory(
-            dbal: $container->get(DatabaseManager::class),
-            factory: $container->get(CoreFactory::class),
+            dbal: $container->service(DatabaseManager::class),
+            factory: $container->service(CoreFactory::class),
             defaultCollectionFactory: $collectionFactory
         )->withDefaultSchemaClasses([
             SchemaInterface::MAPPER => LazyGhostMapper::class,
@@ -58,7 +57,7 @@ final class ORMFactory implements LazyServiceFactoryInterface
 
         return new ORM(
             factory: $factory,
-            schema: $container->get(SchemaInterface::class),
+            schema: $container->service(SchemaInterface::class),
         );
     }
 

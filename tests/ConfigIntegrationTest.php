@@ -24,21 +24,21 @@ function configIntegrationContainer(array $additionalConfig = [], array $environ
 }
 
 it('creates database from the configured environment', function (): void {
-    $database = configIntegrationContainer()->get(DatabaseManager::class)->database();
+    $database = configIntegrationContainer()->service(DatabaseManager::class)->database();
     expect($database->getName())->toBe('default');
     expect((int) $database->query('SELECT 1 AS value')->fetch()['value'])->toBe(1);
 });
 
 it('creates schema and migration settings from runtime config', function (): void {
     $container = configIntegrationContainer();
-    expect(iterator_to_array($container->get(SchemaInterface::class)->getRoles()))->toBe([]);
-    expect($container->get(MigrationConfig::class)->getNamespace())->toBe('ExampleMigrations');
+    expect(iterator_to_array($container->service(SchemaInterface::class)->getRoles()))->toBe([]);
+    expect($container->service(MigrationConfig::class)->getNamespace())->toBe('ExampleMigrations');
 });
 
 it('creates default typecasts without application classes', function (): void {
     $container = configIntegrationContainer();
-    $orm = $container->get(ORMInterface::class);
-    $database = $container->get(DatabaseManager::class)->database();
+    $orm = $container->service(ORMInterface::class);
+    $database = $container->service(DatabaseManager::class)->database();
     $schema = new \Cycle\ORM\Schema([
         'record' => [SchemaInterface::ENTITY => \stdClass::class, SchemaInterface::TYPECAST => ['created' => 'carbon']],
     ]);
@@ -50,8 +50,8 @@ it('creates default typecasts without application classes', function (): void {
 
 it('application can register additional typecast handlers', function (): void {
     $container = configIntegrationContainer([ConfigKey::TYPECAST_HANDLERS => [ExampleTypecast::class]]);
-    $orm = $container->get(ORMInterface::class);
-    $database = $container->get(DatabaseManager::class)->database();
+    $orm = $container->service(ORMInterface::class);
+    $database = $container->service(DatabaseManager::class)->database();
     $schema = new \Cycle\ORM\Schema([
         'record' => [SchemaInterface::ENTITY => \stdClass::class, SchemaInterface::TYPECAST => ['name' => 'example']],
     ]);
@@ -63,8 +63,8 @@ it('application can register additional typecast handlers', function (): void {
 
 it('uuid rules do not leak across roles', function (): void {
     $container = configIntegrationContainer();
-    $factory = $container->get(ORMInterface::class)->getFactory();
-    $database = $container->get(DatabaseManager::class)->database();
+    $factory = $container->service(ORMInterface::class)->getFactory();
+    $database = $container->service(DatabaseManager::class)->database();
     $schema = new \Cycle\ORM\Schema([
         'first' => [SchemaInterface::ENTITY => \stdClass::class, SchemaInterface::TYPECAST => ['id' => 'uuid']],
         'second' => [SchemaInterface::ENTITY => ExampleTypecast::class, SchemaInterface::TYPECAST => ['id' => 'int']],
@@ -84,8 +84,8 @@ it('application factory can replace uuid handler and register additional role lo
         new ApplicationTypecastConfigProvider(),
     );
     $container = (new ContainerFactory())->create($composition->config, $composition->dependencies);
-    $factory = $container->get(ORMInterface::class)->getFactory();
-    $db = $container->get(DatabaseManager::class)->database();
+    $factory = $container->service(ORMInterface::class)->getFactory();
+    $db = $container->service(DatabaseManager::class)->database();
     $schema = new \Cycle\ORM\Schema([
         'first' => [
             SchemaInterface::ENTITY => \stdClass::class,
@@ -116,8 +116,8 @@ it('postgres uuid typecast round trips binary data with zero bytes', function ()
         }
     }
     $container = configIntegrationContainer(environment: $env);
-    $database = $container->get(DatabaseManager::class)->database();
-    $factory = $container->get(ORMInterface::class)->getFactory();
+    $database = $container->service(DatabaseManager::class)->database();
+    $factory = $container->service(ORMInterface::class)->getFactory();
     $schema = new \Cycle\ORM\Schema([
         'record' => [SchemaInterface::ENTITY => \stdClass::class, SchemaInterface::TYPECAST => ['id' => 'uuid']],
     ]);
@@ -250,7 +250,7 @@ it('uses a MySQL connection that round trips full UTF-8 text through the default
             $env['DB_' . $key] = $value;
         }
     }
-    $database = configIntegrationContainer(environment: $env)->get(DatabaseManager::class)->database();
+    $database = configIntegrationContainer(environment: $env)->service(DatabaseManager::class)->database();
     $value = 'Русский текст, café, 😀, 𐐀';
     try {
         $database->execute('CREATE TABLE cycle_test_connection_utf8 (value VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)');

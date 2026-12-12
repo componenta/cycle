@@ -45,7 +45,7 @@ function dataFetcherPaginationDatabase(): DatabaseInterface
         new \Componenta\Cycle\ConfigProvider(),
     );
     return (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->get(DatabaseManager::class)->database();
+        ->service(DatabaseManager::class)->database();
 }
 
 it('preserves result transformations with and without totals', function (int $offset, array $expected, bool $hasNext, bool $materialize): void {

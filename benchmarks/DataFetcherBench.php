@@ -34,7 +34,7 @@ final class DataFetcherBench
             new ConfigProvider(),
         );
         $db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-            ->get(DatabaseManager::class)->database();
+            ->service(DatabaseManager::class)->database();
 
         $db->execute('CREATE TABLE records (id INTEGER PRIMARY KEY, owner_id INTEGER, name TEXT)');
         $db->execute('CREATE TABLE owners (id INTEGER PRIMARY KEY)');

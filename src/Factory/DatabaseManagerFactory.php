@@ -14,14 +14,14 @@ final class DatabaseManagerFactory implements LazyServiceFactoryInterface
 {
     public function __invoke(ContainerValue $container): DatabaseManager
     {
-        return new DatabaseManager($container->get(DatabaseConfig::class));
+        return new DatabaseManager($container->service(DatabaseConfig::class));
     }
 
     public function lazy(ContainerValue $container, ProxyFactoryInterface $proxyFactory, array $context = []): object
     {
         return $proxyFactory->makeLazy(
             DatabaseManager::class,
-            fn(object $instance) => $instance->__construct($container->get(DatabaseConfig::class)),
+            fn(object $instance) => $instance->__construct($container->service(DatabaseConfig::class)),
         );
     }
 }

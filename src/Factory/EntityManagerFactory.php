@@ -15,7 +15,7 @@ final class EntityManagerFactory implements LazyServiceFactoryInterface
     public function __invoke(ContainerValue $container): EntityManager
     {
         return new EntityManager(
-            $container->get(ORMInterface::class),
+            $container->service(ORMInterface::class),
         );
     }
 
@@ -23,7 +23,7 @@ final class EntityManagerFactory implements LazyServiceFactoryInterface
     {
         return $proxyFactory->makeLazy(
             EntityManager::class,
-            fn(object $instance) => $instance->__construct($container->get(ORMInterface::class)),
+            fn(object $instance) => $instance->__construct($container->service(ORMInterface::class)),
         );
     }
 }

@@ -42,7 +42,7 @@ it('round trips binary UUIDs through ORM inserts, lookups, updates and deletes',
         static fn (): array => [ConfigKey::ROOT => [ConfigKey::SCHEMA => $schema]],
     );
     $container = (new ContainerFactory())->create($composition->config, $composition->dependencies);
-    $db = $container->get(DatabaseManager::class)->database();
+    $db = $container->service(DatabaseManager::class)->database();
     $type = match ($db->getType()) {
         'Postgres' => 'BYTEA',
         'MySQL' => 'BINARY(16)',
@@ -52,8 +52,8 @@ it('round trips binary UUIDs through ORM inserts, lookups, updates and deletes',
 
     $db->execute("CREATE TABLE cycle_test_binary_records (id $type NOT NULL PRIMARY KEY, label VARCHAR(64) NOT NULL)");
     try {
-        $orm = $container->get(ORMInterface::class);
-        $em = $container->get(EntityManagerInterface::class);
+        $orm = $container->service(ORMInterface::class);
+        $em = $container->service(EntityManagerInterface::class);
         $uuid = Uuid::fromString('018f00ff-0080-7000-80ff-000000000001');
         $other = Uuid::fromString('018f00ff-0080-7000-80ff-000000000002');
         $em->persist(new BinaryRecord($uuid, 'first'));

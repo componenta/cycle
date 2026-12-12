@@ -23,7 +23,7 @@ it('derives a table name from a class in the global namespace', function (): voi
         new ConfigProvider(),
     );
     $db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->get(DatabaseManager::class)->database();
+        ->service(DatabaseManager::class)->database();
     $db->execute('CREATE TABLE global_records (id INTEGER)');
     $db->execute('INSERT INTO global_records VALUES (1)');
 

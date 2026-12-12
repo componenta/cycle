@@ -53,7 +53,7 @@ function dataFetcherProjectionDatabase(): DatabaseInterface
         new ConfigProvider(),
     );
     $db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->get(DatabaseManager::class)->database();
+        ->service(DatabaseManager::class)->database();
     $db->execute('CREATE TABLE records (id INTEGER, title TEXT, secret TEXT)');
     $db->execute("INSERT INTO records VALUES (1, 'one', 'hidden'), (2, 'two', 'hidden')");
     return $db;

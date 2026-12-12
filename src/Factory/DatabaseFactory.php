@@ -16,12 +16,12 @@ final class DatabaseFactory implements LazyServiceFactoryInterface
 {
     public function __invoke(ContainerValue $container): DatabaseInterface
     {
-        return $container->get(DatabaseProviderInterface::class)->database();
+        return $container->service(DatabaseProviderInterface::class)->database();
     }
 
     public function lazy(ContainerValue $container, ProxyFactoryInterface $proxyFactory, array $context = []): object
     {
-        $provider = $container->get(DatabaseProviderInterface::class);
+        $provider = $container->service(DatabaseProviderInterface::class);
 
         // The native manager guarantees a Database instance. An arbitrary
         // provider only promises DatabaseInterface and may return another class.

@@ -24,7 +24,7 @@ it('binary keys load all three relation types', function (bool $explicitBinary, 
     }
     $composition = (new ConfigFactory())->create(new Environment($settings), new ConfigProvider());
     $db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->get(DatabaseManager::class)->database();
+        ->service(DatabaseManager::class)->database();
 
     $root = hex2bin('018f00ff0080700080ff000000000001');
     $other = hex2bin('018f00ff0080700080ff000000000002');

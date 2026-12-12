@@ -230,13 +230,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: componenta/config
-          ref: 766796d36b058c28ed31b02f22569cbaa102ea2d
+          ref: 6fbdf331bb095c781bf94c9d052bbe91872efcfb
           path: .ci/config
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
           repository: componenta/di
-          ref: 87db81fa00c80fb84310814b8e6cb2683b9a7038
+          ref: 53c3262878f6b9a54c52e4adc245d0e3f445564b
           path: .ci/di
           persist-credentials: false
       - uses: actions/checkout@v7

@@ -71,7 +71,7 @@ final class OrmHydrationBench
             static fn (): array => [ConfigKey::ROOT => [ConfigKey::SCHEMA => $schema]],
         );
         $container = (new ContainerFactory())->create($composition->config, $composition->dependencies);
-        $orm = $container->get(ORMInterface::class);
+        $orm = $container->service(ORMInterface::class);
         $map = RelationMap::build($orm, 'record');
         $emptyMap = RelationMap::build($orm, 'child');
         $factory = new LazyGhostEntityFactory();

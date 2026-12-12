@@ -27,7 +27,7 @@ function relationEqualityDatabase(): DatabaseInterface
 
     $composition = (new ConfigFactory())->create(new Environment($settings), new ConfigProvider());
     return (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->get(DatabaseManager::class)->database();
+        ->service(DatabaseManager::class)->database();
 }
 
 it('matches relation keys using the configured database comparison and retains projection aliases', function (bool $numeric, bool $wildcard): void {

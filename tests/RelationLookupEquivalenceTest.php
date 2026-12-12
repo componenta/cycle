@@ -23,7 +23,7 @@ it('large relation batches match individual database predicates with cold and re
     }
     $composition = (new ConfigFactory())->create(new Environment($settings), new ConfigProvider());
     $db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->get(DatabaseManager::class)->database();
+        ->service(DatabaseManager::class)->database();
 
     $prefix = $prefixed ? 'cycle_pref_' : '';
     $lookup = $db->withPrefix($prefix, false);

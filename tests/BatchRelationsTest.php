@@ -19,7 +19,7 @@ it('belongs to preserves custom naming and row specific transformation', functio
         new ConfigProvider(),
     );
     $db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->get(DatabaseManager::class)->database();
+        ->service(DatabaseManager::class)->database();
     $db->execute('CREATE TABLE records (id INTEGER, owner_id INTEGER)');
     $db->execute('CREATE TABLE owners (id INTEGER, name TEXT)');
     $db->execute("INSERT INTO records VALUES (1, 7), (2, 7), (3, NULL)");
@@ -43,7 +43,7 @@ it('loads all relation types across large batches', function (): void {
         new ConfigProvider(),
     );
     $db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->get(DatabaseManager::class)->database();
+        ->service(DatabaseManager::class)->database();
 
     $db->execute('CREATE TABLE records (id INTEGER, owner_id INTEGER)');
     $db->execute('CREATE TABLE owners (id INTEGER)');
@@ -86,7 +86,7 @@ it('no related queries are executed without any usable keys', function (): void 
         new ConfigProvider(),
     );
     $db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->get(DatabaseManager::class)->database();
+        ->service(DatabaseManager::class)->database();
     $db->execute('CREATE TABLE records (id INTEGER, owner_id INTEGER)');
     $db->execute('INSERT INTO records VALUES (NULL, NULL)');
 
@@ -107,7 +107,7 @@ it('preserves the storage type of integer keys in all batched relations', functi
         new ConfigProvider(),
     );
     $db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->get(DatabaseManager::class)->database();
+        ->service(DatabaseManager::class)->database();
 
     // No declared affinity: SQLite must compare bound integer values as
     // integers, not text. Zero and negative keys are both valid identifiers.
@@ -154,7 +154,7 @@ it('does not merge distinct integer and text relation keys in SQLite', function 
         new ConfigProvider(),
     );
     $db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->get(DatabaseManager::class)->database();
+        ->service(DatabaseManager::class)->database();
 
     // SQLite's affinity-free columns distinguish the integer 1 from the text '1'.
     $db->execute('CREATE TABLE records (id, owner_id)');
@@ -195,7 +195,7 @@ it('retains equivalent relation keys when SQLite applies column affinity', funct
         new ConfigProvider(),
     );
     $db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->get(DatabaseManager::class)->database();
+        ->service(DatabaseManager::class)->database();
 
     // The parent columns preserve the original integer and text values.
     // The related columns, however, compare them as equivalent by affinity.
@@ -236,7 +236,7 @@ it('uses database equality for textual and non-canonical relation keys', functio
         new ConfigProvider(),
     );
     $db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->get(DatabaseManager::class)->database();
+        ->service(DatabaseManager::class)->database();
 
     $db->execute('CREATE TABLE records (id, owner_id)');
     $db->execute("CREATE TABLE owners (id $type, label TEXT)");
