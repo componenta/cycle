@@ -167,8 +167,8 @@ final class ApplicationTypecastConfigProvider extends \Componenta\Config\ConfigP
     protected function getFactories(): array
     {
         return [
-            \Componenta\Cycle\Typecast\UuidTypecast::class => static fn (\Psr\Container\ContainerInterface $c): ApplicationUuidHandler => new ApplicationUuidHandler(),
-            ApplicationRoleHandler::class => static fn (\Psr\Container\ContainerInterface $c, array $context): ApplicationRoleHandler =>
+            \Componenta\Cycle\Typecast\UuidTypecast::class => static fn (\Componenta\Config\ContainerValue $c): ApplicationUuidHandler => new ApplicationUuidHandler(),
+            ApplicationRoleHandler::class => static fn (\Componenta\Config\ContainerValue $c, array $context): ApplicationRoleHandler =>
                 new ApplicationRoleHandler($context['role']),
         ];
     }

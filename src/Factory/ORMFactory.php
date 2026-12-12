@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Cycle\Factory;
 
-use Componenta\Config\Config;
+use Componenta\Config\ContainerValue;
 use Componenta\Cycle\ConfigKey;
 use Componenta\Cycle\Mapper\LazyGhostMapper;
 use Componenta\Cycle\Typecast\CarbonTypecast;
@@ -20,20 +20,17 @@ use Cycle\ORM\ORM;
 use Cycle\ORM\Parser\Typecast;
 use Cycle\ORM\Parser\TypecastInterface;
 use Cycle\ORM\SchemaInterface;
-use Psr\Container\ContainerInterface;
 use Spiral\Core\FactoryInterface as CoreFactory;
 
 final class ORMFactory implements LazyServiceFactoryInterface
 {
-    public function __invoke(ContainerInterface $container): ORM
+    public function __invoke(ContainerValue $container): ORM
     {
         $collectionFactory = $container->has(CollectionFactoryInterface::class)
             ? $container->get(CollectionFactoryInterface::class)
             : new ArrayCollectionFactory();
 
-        $additionalTypecasts = $container->has(Config::class)
-            ? ($container->get(Config::class)->array(ConfigKey::ROOT, [])[ConfigKey::TYPECAST_HANDLERS] ?? [])
-            : [];
+        $additionalTypecasts = $container->config->array(ConfigKey::ROOT, [])[ConfigKey::TYPECAST_HANDLERS] ?? [];
         if (!is_array($additionalTypecasts) || !array_is_list($additionalTypecasts)) {
             throw new \InvalidArgumentException('Cycle typecast handlers must be a list of class names.');
         }
@@ -65,7 +62,7 @@ final class ORMFactory implements LazyServiceFactoryInterface
         );
     }
 
-    public function lazy(ContainerInterface $container, ProxyFactoryInterface $proxyFactory, array $context = []): object
+    public function lazy(ContainerValue $container, ProxyFactoryInterface $proxyFactory, array $context = []): object
     {
         // ORM construction builds a Factory + schema before instantiation;
         // delegate the entire body to first observable access via virtual

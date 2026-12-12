@@ -6,6 +6,7 @@ namespace Componenta\Cycle\Tests;
 
 use Componenta\Config\ConfigFactory;
 use Componenta\Config\ConfigKey;
+use Componenta\Config\ContainerValue;
 use Componenta\Config\Environment;
 use Componenta\Cycle\ConfigProvider;
 use Componenta\Cycle\Typecast\UuidTypecast;
@@ -20,7 +21,7 @@ function configuredUuidTypecast(ContainerInterface $container): UuidTypecast
     $composition = (new ConfigFactory())->create(new Environment([]), new ConfigProvider());
     $factory = $composition->dependencies->sections[ConfigKey::FACTORIES][UuidTypecast::class];
 
-    return $factory($container);
+    return $factory(new ContainerValue($container, $composition->config));
 }
 
 it('uses scalar rules and existing UUID values without resolving the UUID factory', function (): void {

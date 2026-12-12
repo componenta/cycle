@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace Componenta\Cycle\Tests;
 
+use Componenta\Config\Config;
+use Componenta\Config\ContainerValue;
+use Componenta\Config\Environment;
+use Componenta\Cycle\ConfigKey;
 use Componenta\Cycle\Factory\DatabaseFactory;
+use Componenta\Cycle\Factory\ORMFactory;
 use Componenta\DI\ProxyFactory;
 use Cycle\Database\DatabaseInterface;
 use Cycle\Database\DatabaseProviderInterface;
@@ -18,6 +23,17 @@ it('lazy factory supports alternative database implementations', function (): vo
     $container = $this->createStub(ContainerInterface::class);
     $container->method('get')->willReturn($provider);
 
+    $services = new ContainerValue($container, new Config([], new Environment([])));
     $factory = new DatabaseFactory();
-    expect($factory->lazy($container, new ProxyFactory())->getName())->toBe('custom');
+    expect($factory->lazy($services, new ProxyFactory())->getName())->toBe('custom')
+        ->and($factory($services))->toBe($database);
+});
+
+it('reads ORM typecast handlers from the supplied config without a separate config service', function (): void {
+    $container = $this->createMock(ContainerInterface::class);
+    $container->expects($this->never())->method('get');
+    $config = new Config([ConfigKey::ROOT => [ConfigKey::TYPECAST_HANDLERS => 'invalid']], new Environment([]));
+
+    expect(fn () => (new ORMFactory())(new ContainerValue($container, $config)))
+        ->toThrow(\InvalidArgumentException::class, 'Cycle typecast handlers must be a list of class names.');
 });

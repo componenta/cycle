@@ -4,22 +4,22 @@ declare(strict_types=1);
 
 namespace Componenta\Cycle\Factory;
 
+use Componenta\Config\ContainerValue;
 use Componenta\DI\LazyServiceFactoryInterface;
 use Componenta\DI\ProxyFactoryInterface;
 use Cycle\Database\Database;
 use Cycle\Database\DatabaseInterface;
 use Cycle\Database\DatabaseManager;
 use Cycle\Database\DatabaseProviderInterface;
-use Psr\Container\ContainerInterface;
 
 final class DatabaseFactory implements LazyServiceFactoryInterface
 {
-    public function __invoke(ContainerInterface $container): DatabaseInterface
+    public function __invoke(ContainerValue $container): DatabaseInterface
     {
         return $container->get(DatabaseProviderInterface::class)->database();
     }
 
-    public function lazy(ContainerInterface $container, ProxyFactoryInterface $proxyFactory, array $context = []): object
+    public function lazy(ContainerValue $container, ProxyFactoryInterface $proxyFactory, array $context = []): object
     {
         $provider = $container->get(DatabaseProviderInterface::class);
 

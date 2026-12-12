@@ -188,7 +188,7 @@ jobs:
           fetch-depth: 0
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.4'
+          php-version: '8.5.13'
           extensions: pdo_sqlite, pdo_sqlsrv, mbstring, ctype
           coverage: none
           tools: composer:v2

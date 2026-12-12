@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Cycle;
 
+use Componenta\Config\ContainerValue;
 use Componenta\Cycle\Mapper\LazyGhostEntityFactory;
 use Componenta\Cycle\Factory\CoreFactoryFactory;
 use Componenta\Cycle\Factory\DatabaseConfigFactory;
@@ -19,7 +20,6 @@ use Componenta\Cycle\Internal\LazyUuidFactory;
 use Componenta\Cycle\Typecast\UuidTypecast;
 use Componenta\Identity\UuidFactory;
 use Componenta\Identity\UuidFactoryInterface;
-use Psr\Container\ContainerInterface;
 use Cycle\Database\Config\DatabaseConfig;
 use Cycle\Database\DatabaseInterface;
 use Cycle\Database\DatabaseManager;
@@ -50,7 +50,7 @@ class ConfigProvider extends \Componenta\Config\ConfigProvider
             EntityManager::class => EntityManagerFactory::class,
             CoreFactory::class => CoreFactoryFactory::class,
             SchemaInterface::class => SchemaFactory::class,
-            UuidTypecast::class => static fn (ContainerInterface $container, array $context = []): UuidTypecast => new UuidTypecast(
+            UuidTypecast::class => static fn (ContainerValue $container, array $context = []): UuidTypecast => new UuidTypecast(
                 new LazyUuidFactory(static fn (): UuidFactoryInterface => $container->has(UuidFactoryInterface::class)
                     ? $container->get(UuidFactoryInterface::class)
                     : new UuidFactory()),

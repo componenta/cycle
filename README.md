@@ -12,7 +12,7 @@ composer require componenta/cycle
 
 Install `componenta/cycle-app` only when an application needs entity discovery, schema-related console commands, or framework cache integration.
 
-The package supports Config 3 with DI 5, and Config 4 with DI 6 when compatible versions of all transitive dependencies are available. PHP 8.4 is supported with DI 5; DI 6 requires the PHP version declared by that package.
+The runtime factories require Config 4.1 and DI 6.1. DI 6.1 requires PHP 8.5.13 or later. Each factory and its `lazy()` entry point receive `Componenta\Config\ContainerValue`. For direct calls, pass `new ContainerValue($services, $config)` with the PSR-11 container and the runtime configuration.
 
 The default MySQL connection factory uses `utf8mb4` for the client and connection character sets, including initialization after reconnecting. This does not alter the character set or collation of existing database columns. Applications that require other connection settings can supply their own database configuration.
 
