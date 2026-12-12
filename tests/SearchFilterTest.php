@@ -53,6 +53,7 @@ it('preserves grouped search conditions and bound patterns on supported database
     yield 'suffix' => ['PHA', LikeMode::EndsWith, [1, 2]];
     yield 'bound value' => ["' OR 1=1 --", LikeMode::Exact, []];
     yield 'SQL LIKE wildcards' => ['ALPH%', LikeMode::Exact, [1, 2, 4]];
+    yield 'single-character wildcard' => ['A_PHA', LikeMode::Exact, [1, 2]];
 });
 
 it('matches identical non-ASCII values on SQLite without PHP case folding', function (): void {

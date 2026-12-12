@@ -73,6 +73,15 @@ function predicateFilterQuery(DatabaseInterface $db): SelectQuery
     ));
 }
 
+it('wraps a LIKE pattern without changing its case or existing wildcards', function (LikeMode $mode, string $pattern): void {
+    expect($mode->pattern('A_%b'))->toBe($pattern);
+})->with([
+    'contains' => [LikeMode::Contains, '%A_%b%'],
+    'prefix' => [LikeMode::StartsWith, 'A_%b%'],
+    'suffix' => [LikeMode::EndsWith, '%A_%b'],
+    'exact' => [LikeMode::Exact, 'A_%b'],
+]);
+
 it('returns the correct rows for each public predicate filter', function (FilterInterface $filter, array $expected): void {
     $query = predicateFilterQuery(predicateFilterDatabase())->orderBy('id');
 
@@ -108,6 +117,7 @@ it('returns the correct rows for each public predicate filter', function (Filter
     yield 'active records' => [new SoftDeleteFilter('deleted_at'), [1, 3, 4]];
     yield 'deleted records' => [new SoftDeleteFilter('deleted_at', false), [2]];
     yield 'like exact' => [new LikeFilter('label', 'alpha', LikeMode::Exact), [1]];
+    yield 'like exact with wildcards' => [new LikeFilter('label', 'a_p%', LikeMode::Exact), [1, 2]];
     yield 'like prefix' => [new LikeFilter('label', 'alpha', LikeMode::StartsWith), [1, 2]];
     yield 'like suffix' => [new LikeFilter('label', 'beta', LikeMode::EndsWith), [3]];
     yield 'like contains' => [new LikeFilter('label', 'pha'), [1, 2]];

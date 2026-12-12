@@ -40,12 +40,7 @@ final readonly class SearchFilter implements FilterInterface
 
     public function apply(SelectQuery $query): SelectQuery
     {
-        $pattern = match ($this->mode) {
-            LikeMode::Contains => "%$this->value%",
-            LikeMode::StartsWith => "$this->value%",
-            LikeMode::EndsWith => "%$this->value",
-            LikeMode::Exact => $this->value,
-        };
+        $pattern = $this->mode->pattern($this->value);
 
         // Apply the database's own case folding to both operands. PHP and
         // SQL may implement different Unicode case mappings; SQLite's

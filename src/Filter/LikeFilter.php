@@ -30,17 +30,10 @@ final readonly class LikeFilter implements FilterInterface
 
     public function apply(SelectQuery $query): SelectQuery
     {
-        $pattern = match ($this->mode) {
-            LikeMode::Contains => "%{$this->value}%",
-            LikeMode::StartsWith => "{$this->value}%",
-            LikeMode::EndsWith => "%{$this->value}",
-            LikeMode::Exact => $this->value,
-        };
-
         return $query->where(
             $this->column,
             'like',
-            $pattern
+            $this->mode->pattern($this->value),
         );
     }
 }
