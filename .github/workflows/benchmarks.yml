@@ -38,6 +38,9 @@ jobs:
           extensions: pdo_sqlite, mbstring, ctype
           coverage: none
           tools: composer:v2
+      - uses: componenta/skeleton/.github/actions/source-packages@2a2a36d876f9ab1857c748f225901165f48e9fde
+        with:
+          packages: 'config di'
       - run: composer install --no-interaction --prefer-dist
       - name: Compare on the same dependency set
         shell: bash
@@ -83,6 +86,9 @@ jobs:
           extensions: pdo_sqlite, pdo_mysql, mbstring, ctype
           coverage: none
           tools: composer:v2
+      - uses: componenta/skeleton/.github/actions/source-packages@2a2a36d876f9ab1857c748f225901165f48e9fde
+        with:
+          packages: 'config di'
       - run: composer install --no-interaction --prefer-dist
       - name: Compare on the same dependency set
         shell: bash
@@ -135,6 +141,9 @@ jobs:
           extensions: pdo_sqlite, pdo_pgsql, mbstring, ctype
           coverage: none
           tools: composer:v2
+      - uses: componenta/skeleton/.github/actions/source-packages@2a2a36d876f9ab1857c748f225901165f48e9fde
+        with:
+          packages: 'config di'
       - run: composer install --no-interaction --prefer-dist
       - name: Compare on the same dependency set
         shell: bash
@@ -192,6 +201,9 @@ jobs:
           extensions: pdo_sqlite, pdo_sqlsrv, mbstring, ctype
           coverage: none
           tools: composer:v2
+      - uses: componenta/skeleton/.github/actions/source-packages@2a2a36d876f9ab1857c748f225901165f48e9fde
+        with:
+          packages: 'config di'
       - run: composer install --no-interaction --prefer-dist
       - name: Install Microsoft ODBC Driver 18
         shell: bash
