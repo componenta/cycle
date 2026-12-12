@@ -11,7 +11,7 @@
         "componenta/identity": "^1.0",
         "componenta/paginator": "^1.0",
         "cycle/annotated": "^4.4",
-        "cycle/database": "^2.15",
+        "cycle/database": "^2.15.2",
         "cycle/migrations": "^4.2",
         "cycle/orm": "^2.12",
         "cycle/schema-builder": "^2.11",
