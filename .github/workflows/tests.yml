@@ -23,7 +23,7 @@ jobs:
           coverage: none
           tools: composer:v2
       - run: composer validate --strict
-      - uses: componenta/skeleton/.github/actions/source-packages@2a2a36d876f9ab1857c748f225901165f48e9fde
+      - uses: componenta/skeleton/.github/actions/source-packages@983db8be4164f95eda59131ec4499058850af314
         with:
           packages: 'config di'
       - run: composer install --no-interaction --prefer-dist
@@ -46,7 +46,7 @@ jobs:
           extensions: pdo_sqlite, mbstring, ctype
           coverage: none
           tools: composer:v2
-      - uses: componenta/skeleton/.github/actions/source-packages@2a2a36d876f9ab1857c748f225901165f48e9fde
+      - uses: componenta/skeleton/.github/actions/source-packages@983db8be4164f95eda59131ec4499058850af314
         with:
           packages: 'config di'
       - run: composer update --prefer-lowest --prefer-stable --no-interaction --prefer-dist
@@ -91,7 +91,7 @@ jobs:
           extensions: pdo_sqlite, pdo_mysql, mbstring, ctype
           coverage: none
           tools: composer:v2
-      - uses: componenta/skeleton/.github/actions/source-packages@2a2a36d876f9ab1857c748f225901165f48e9fde
+      - uses: componenta/skeleton/.github/actions/source-packages@983db8be4164f95eda59131ec4499058850af314
         with:
           packages: 'config di'
       - run: composer install --no-interaction --prefer-dist
@@ -140,7 +140,7 @@ jobs:
           extensions: pdo_sqlite, pdo_pgsql, mbstring, ctype
           coverage: none
           tools: composer:v2
-      - uses: componenta/skeleton/.github/actions/source-packages@2a2a36d876f9ab1857c748f225901165f48e9fde
+      - uses: componenta/skeleton/.github/actions/source-packages@983db8be4164f95eda59131ec4499058850af314
         with:
           packages: 'config di'
       - run: composer install --no-interaction --prefer-dist
@@ -185,7 +185,7 @@ jobs:
           extensions: pdo_sqlite, pdo_sqlsrv, mbstring, ctype
           coverage: none
           tools: composer:v2
-      - uses: componenta/skeleton/.github/actions/source-packages@2a2a36d876f9ab1857c748f225901165f48e9fde
+      - uses: componenta/skeleton/.github/actions/source-packages@983db8be4164f95eda59131ec4499058850af314
         with:
           packages: 'config di'
       - run: composer install --no-interaction --prefer-dist
@@ -240,49 +240,12 @@ jobs:
           extensions: pdo_sqlite, mbstring, ctype
           coverage: none
           tools: composer:v2
-      # Test the exact coordinated dependency sources before their releases.
-      # These path repositories and aliases exist only in this CI workspace.
-      - uses: actions/checkout@v7
+      - uses: componenta/skeleton/.github/actions/source-packages@983db8be4164f95eda59131ec4499058850af314
         with:
-          repository: componenta/config
-          ref: 6fbdf331bb095c781bf94c9d052bbe91872efcfb
-          path: .ci/config
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: componenta/di
-          ref: 53c3262878f6b9a54c52e4adc245d0e3f445564b
-          path: .ci/di
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: componenta/identity
-          ref: 3feb94e0d64956ecdf7b22abed4a8bd9f597abeb
-          path: .ci/identity
-          persist-credentials: false
-      - name: Resolve the next dependency combination
-        shell: bash
+          packages: 'config di identity'
+      - name: Resolve Config, DI and Identity together
         run: |
-          set -euo pipefail
-          php <<'PHP'
-          <?php
-          $path = 'composer.json';
-          $manifest = json_decode(file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
-          $manifest['repositories'] = [
-              ['type' => 'path', 'url' => '.ci/config', 'options' => [
-                  'versions' => ['componenta/config' => '4.1.0'], 'symlink' => false,
-              ]],
-              ['type' => 'path', 'url' => '.ci/di', 'options' => [
-                  'versions' => ['componenta/di' => '6.1.0'], 'symlink' => false,
-              ]],
-              ['type' => 'path', 'url' => '.ci/identity', 'options' => [
-                  'versions' => ['componenta/identity' => '1.1.1'], 'symlink' => false,
-              ]],
-          ];
-          $manifest['require']['componenta/identity'] = '^1.1.1';
-          file_put_contents($path, json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . PHP_EOL);
-          PHP
-          composer update --no-interaction --prefer-dist
+          composer update --with="componenta/identity:^1.1.1" --no-interaction --prefer-dist
           composer show --direct
       - run: composer test
 
