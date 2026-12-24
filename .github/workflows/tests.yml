@@ -23,7 +23,7 @@ jobs:
           coverage: none
           tools: composer:v2
       - run: composer validate --strict
-      - uses: componenta/skeleton/.github/actions/source-packages@2c0aa0e7f18ed503844073c6c363c11c7b0056c8
+      - uses: componenta/skeleton/.github/actions/source-packages@846742991dd8994be7b95d45e2b9f6adfda6afa0
         with:
           packages: 'config di'
       - run: composer install --no-interaction --prefer-dist
@@ -46,7 +46,7 @@ jobs:
           extensions: pdo_sqlite, mbstring, ctype
           coverage: none
           tools: composer:v2
-      - uses: componenta/skeleton/.github/actions/source-packages@2c0aa0e7f18ed503844073c6c363c11c7b0056c8
+      - uses: componenta/skeleton/.github/actions/source-packages@846742991dd8994be7b95d45e2b9f6adfda6afa0
         with:
           packages: 'config di'
       - run: composer update --prefer-lowest --prefer-stable --no-interaction --prefer-dist
@@ -91,7 +91,7 @@ jobs:
           extensions: pdo_sqlite, pdo_mysql, mbstring, ctype
           coverage: none
           tools: composer:v2
-      - uses: componenta/skeleton/.github/actions/source-packages@2c0aa0e7f18ed503844073c6c363c11c7b0056c8
+      - uses: componenta/skeleton/.github/actions/source-packages@846742991dd8994be7b95d45e2b9f6adfda6afa0
         with:
           packages: 'config di'
       - run: composer install --no-interaction --prefer-dist
@@ -140,7 +140,7 @@ jobs:
           extensions: pdo_sqlite, pdo_pgsql, mbstring, ctype
           coverage: none
           tools: composer:v2
-      - uses: componenta/skeleton/.github/actions/source-packages@2c0aa0e7f18ed503844073c6c363c11c7b0056c8
+      - uses: componenta/skeleton/.github/actions/source-packages@846742991dd8994be7b95d45e2b9f6adfda6afa0
         with:
           packages: 'config di'
       - run: composer install --no-interaction --prefer-dist
@@ -185,7 +185,7 @@ jobs:
           extensions: pdo_sqlite, pdo_sqlsrv, mbstring, ctype
           coverage: none
           tools: composer:v2
-      - uses: componenta/skeleton/.github/actions/source-packages@2c0aa0e7f18ed503844073c6c363c11c7b0056c8
+      - uses: componenta/skeleton/.github/actions/source-packages@846742991dd8994be7b95d45e2b9f6adfda6afa0
         with:
           packages: 'config di'
       - run: composer install --no-interaction --prefer-dist
@@ -240,7 +240,7 @@ jobs:
           extensions: pdo_sqlite, mbstring, ctype
           coverage: none
           tools: composer:v2
-      - uses: componenta/skeleton/.github/actions/source-packages@2c0aa0e7f18ed503844073c6c363c11c7b0056c8
+      - uses: componenta/skeleton/.github/actions/source-packages@846742991dd8994be7b95d45e2b9f6adfda6afa0
         with:
           packages: 'config di identity'
       - name: Resolve Config, DI and Identity together
