@@ -8,7 +8,6 @@ use Cycle\ORM\Reference\ReferenceInterface;
 use Cycle\ORM\Relation\ActiveRelationInterface;
 use Cycle\ORM\Relation\HasMany;
 use Cycle\ORM\Relation\ManyToMany;
-use Cycle\ORM\Relation\Morphed\MorphedHasMany;
 use Cycle\ORM\Relation\ShadowHasMany;
 use Cycle\ORM\RelationMap;
 
@@ -33,7 +32,7 @@ class LazyGhostEntityFactory
      */
     protected \WeakMap $pendingRefs;
 
-    /** @var array<class-string, \ReflectionClass> */
+    /** @var array<class-string, \ReflectionClass<object>> */
     protected array $reflectionCache = [];
 
     /**
@@ -65,6 +64,8 @@ class LazyGhostEntityFactory
      * Create an empty entity instance (without calling its constructor).
      *
      * The returned ghost resolves pending relation references on first property access.
+     *
+     * @param class-string $sourceClass
      */
     public function create(RelationMap $relMap, string $sourceClass): object
     {
@@ -77,7 +78,6 @@ class LazyGhostEntityFactory
     {
         return $relation instanceof ManyToMany
             || $relation instanceof HasMany
-            || $relation instanceof MorphedHasMany
             || $relation instanceof ShadowHasMany;
     }
 
@@ -89,6 +89,8 @@ class LazyGhostEntityFactory
      * (e.g. `role` as ReferenceInterface) in $data. Setting scalar properties before
      * registering relation refs can trigger the ghost initializer via the fallback path
      * (dynamic property assignment), leaving relation properties uninitialized forever.
+     *
+     * @param array<string, mixed> $data
      */
     public function upgrade(RelationMap $relMap, object $entity, array $data): object
     {
@@ -237,6 +239,14 @@ class LazyGhostEntityFactory
         return $result;
     }
 
+    private static function relationName(int|string $key): string
+    {
+        if (!is_string($key) || $key === '') {
+            throw new \InvalidArgumentException('Expected a non-empty relation name.');
+        }
+        return $key;
+    }
+
     /**
      * Extract relation values.
      *
@@ -252,7 +262,8 @@ class LazyGhostEntityFactory
         $reflection = $this->getReflection($entity::class);
         $dynamic = null;
 
-        foreach (array_keys($relMap->getRelations()) as $name) {
+        foreach (array_keys($relMap->getRelations()) as $key) {
+            $name = self::relationName($key);
             if (isset($pending[$name])) {
                 $result[$name] = $pending[$name]['ref'];
                 continue;
@@ -295,6 +306,8 @@ class LazyGhostEntityFactory
      * empty collection (Cycle does not pass values for unloaded ToMany relations,
      * leaving the typed property otherwise uninitialized), and clears the WeakMap
      * entry.
+     *
+     * @param class-string $class
      */
     protected function createInitializer(string $class, RelationMap $relMap): callable
     {
@@ -329,6 +342,10 @@ class LazyGhostEntityFactory
         };
     }
 
+    /**
+     * @param class-string $class
+     * @return \ReflectionClass<object>
+     */
     protected function getReflection(string $class): \ReflectionClass
     {
         return $this->reflectionCache[$class] ??= new \ReflectionClass($class);
@@ -336,6 +353,7 @@ class LazyGhostEntityFactory
 
     /**
      * Returns null for non-existent, static, or virtual (hook-only) properties.
+     * @param \ReflectionClass<object> $reflection
      */
     protected function getProperty(\ReflectionClass $reflection, string $name): ?\ReflectionProperty
     {
@@ -353,6 +371,7 @@ class LazyGhostEntityFactory
     /**
      * Class metadata is shared; relation exclusions use the current map.
      *
+     * @param class-string $class
      * @return list<\ReflectionProperty>
      */
     protected function getExtractableProperties(string $class, RelationMap $relMap): array
@@ -406,6 +425,7 @@ class LazyGhostEntityFactory
         return $properties;
     }
 
+    /** @param \ReflectionClass<object> $reflection */
     protected function resolveProperty(\ReflectionClass $reflection, string $name): \ReflectionProperty|false
     {
         $prop = $this->findDeclaredProperty($reflection, $name);
@@ -416,6 +436,7 @@ class LazyGhostEntityFactory
         return $prop;
     }
 
+    /** @param \ReflectionClass<object> $reflection */
     private function findDeclaredProperty(\ReflectionClass $reflection, string $name): ?\ReflectionProperty
     {
         for ($current = $reflection; $current !== false; $current = $current->getParentClass()) {
@@ -451,6 +472,7 @@ class LazyGhostEntityFactory
         return $result;
     }
 
+    /** @param \ReflectionClass<object> $reflection */
     private function allowsDynamicProperties(\ReflectionClass $reflection): bool
     {
         $class = $reflection->getName();

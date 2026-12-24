@@ -4,25 +4,26 @@ declare(strict_types=1);
 
 namespace Componenta\Cycle;
 
+use Closure;
+use Componenta\Caster\Case\Snake;
 use Componenta\Caster\CasterProviderInterface;
 use Componenta\Cycle\Filter\OrderFilter;
 use Componenta\Cycle\Filter\PaginationFilter;
-use Componenta\Cycle\Internal\PaginationExecutor;
+use Componenta\Cycle\Internal\PaginationMetadataResolver;
 use Componenta\Cycle\Internal\PaginationOrder;
 use Componenta\Cycle\Internal\ProjectionColumns;
+use Componenta\Cycle\Internal\Relation\RelationLoader;
 use Componenta\Cycle\Internal\ResultReader;
-use Componenta\Cycle\Internal\RelationLoader;
+use Componenta\Cycle\Internal\RowCountQuery;
 use Componenta\Cycle\Internal\RowMapper;
 use Componenta\Cycle\Query\PaginableInterface;
 use Componenta\Cycle\Query\SelectableInterface;
 use Componenta\Cycle\Query\SortableInterface;
 use Componenta\Stdlib\Paginator;
-use Closure;
 use Cycle\Database\DatabaseInterface;
 use Cycle\Database\Query\SelectQuery;
-use Generator;
-use ReflectionMethod;
-use RuntimeException;
+use InvalidArgumentException;
+use LogicException;
 
 abstract class DataFetcher
 {
@@ -56,75 +57,52 @@ abstract class DataFetcher
 
     private readonly RowMapper $rowMapper;
 
-    /** @var array<string, string> */
-    private readonly array $resolvedMappers;
-    private readonly bool $usesDefaultFieldHooks;
-
-    /**
-     * Whether the child class overrides loadRelations()
-     */
-    private bool $usesRelations;
-
-    /**
-     * Cached table name
-     */
     private ?string $tableName = null;
-
-    private readonly PaginationExecutor $paginationExecutor;
-    private readonly bool $overridesFetchResults;
 
     public function __construct(
         protected readonly DatabaseInterface $db,
         protected readonly ?CasterProviderInterface $casterProvider = null,
     ) {
+        if ($this->casters !== [] && $casterProvider === null) {
+            throw new LogicException(static::class . ' declares casters but has no CasterProvider.');
+        }
         $this->rowMapper = new RowMapper($casterProvider);
-        $this->resolvedMappers = RowMapper::discoverMethods(
-            get_class_methods($this),
-            $this->camelToSnake(...),
-        );
-        $this->usesDefaultFieldHooks = $this->resolvedMappers === []
-            && (new ReflectionMethod(static::class, 'getMappedFieldName'))->getDeclaringClass()->getName() === self::class
-            && (new ReflectionMethod(static::class, 'mapField'))->getDeclaringClass()->getName() === self::class
-            && (new ReflectionMethod(static::class, 'snakeToCamel'))->getDeclaringClass()->getName() === self::class;
-        $this->paginationExecutor = new PaginationExecutor();
-        $this->overridesFetchResults = new ReflectionMethod(static::class, 'fetchResults')
-            ->getDeclaringClass()->getName() !== self::class;
-        $this->usesRelations = new ReflectionMethod(static::class, 'loadRelations')
-            ->getDeclaringClass()->getName() !== self::class;
     }
 
-    /**
-     * Resolve table name from class name
-     *
-     * @return string
-     */
     private function resolveTableName(): string
     {
         $separator = strrpos(static::class, '\\');
         $className = $separator === false ? static::class : substr(static::class, $separator + 1);
 
-        // Remove 'Fetcher' suffix if present
-        if (str_ends_with($className, 'Fetcher')) {
-            $className = substr($className, 0, -7);
+        $suffix = 'Fetcher';
+        if ($className !== $suffix && str_ends_with($className, $suffix)) {
+            $className = substr($className, 0, -strlen($suffix));
         }
 
-        // Convert PascalCase to snake_case
-        $snakeCase = $this->camelToSnake($className);
-
-        // Pluralize
-        return $this->pluralize($snakeCase);
+        return $this->pluralize($this->camelToSnake($className));
     }
 
     /**
-     * Fetch and transform single row
+     * Register value transformations by input column. Called once per fetch.
+     * Each closure receives the cast value, the original row and the query.
      *
-     * @param array $row
-     * @param object|null $query
-     * @return array|object
+     * @return array<string, Closure>
      */
-    protected function fetchRow(array $row, ?object $query): array|object
+    protected function valueMappers(): array
     {
-        $data = $this->transformData($row, $query);
+        return [];
+    }
+
+    /**
+     * Build the output row. Exclusions refer to final names.
+     *
+     * @param array<string, mixed> $row
+     * @param array<string, Closure> $valueMappers
+     * @return array<string, mixed>|object
+     */
+    protected function fetchRow(array $row, ?object $query, array $valueMappers): array|object
+    {
+        $data = $this->transformData($row, $query, $valueMappers);
 
         foreach ($this->excluded as $excluded) {
             unset($data[$excluded]);
@@ -134,114 +112,37 @@ abstract class DataFetcher
     }
 
     /**
-     * Transform raw database row
+     * Apply casters and registered callbacks before naming output fields.
      *
-     * Processing order per field:
-     * 1. Apply explicit field mapping from $fieldMapping
-     * 2. Apply automatic snake_case to camelCase conversion (if enabled)
-     * 3. Apply caster (if registered)
-     * 4. Apply map{FieldName} method (if exists)
-     *
-     * @param array $data
-     * @param object|null $query
-     * @return array
+     * @param array<string, mixed> $data
+     * @param array<string, Closure> $valueMappers
+     * @return array<string, mixed>
      */
-    protected function transformData(array $data, ?object $query): array
+    protected function transformData(array $data, ?object $query, array $valueMappers): array
     {
-        if ($this->usesDefaultFieldHooks && $this->casters === []) {
-            return $this->rowMapper->transform($data, $this->fieldMapping, $this->autoMapToCamelCase);
+        if ($this->casters !== [] || $valueMappers !== []) {
+            $data = $this->rowMapper->values($data, $query, $this->casters, $valueMappers);
         }
 
-        // Dispatch the existing virtual hooks in their original order.
-        $transformed = [];
-        foreach ($data as $key => $value) {
-            $mappedKey = $this->getMappedFieldName($key);
-            $transformed[$mappedKey] = $this->mapField($key, $value, $data, $query);
-        }
-
-        return $transformed;
+        return $this->rowMapper->transform($data, $this->fieldMapping, $this->autoMapToCamelCase, $this->fieldNameMapper());
     }
 
-    /**
-     * Get mapped field name
-     *
-     * Priority:
-     * 1. Explicit mapping from $fieldMapping
-     * 2. Automatic snake_case to camelCase (if enabled)
-     * 3. Original field name
-     *
-     * @param string $originalKey Original field name from database
-     * @return string Mapped field name
-     */
-    protected function getMappedFieldName(string $originalKey): string
+    /** @return (Closure(string): string)|null Custom naming for unmapped fields and relation names. */
+    protected function fieldNameMapper(): ?Closure
     {
-        if (isset($this->fieldMapping[$originalKey])) {
-            return $this->fieldMapping[$originalKey];
-        }
-
-        return $this->autoMapToCamelCase
-            ? $this->snakeToCamel($originalKey)
-            : $originalKey;
+        return null;
     }
 
-    /**
-     * Map individual field value
-     *
-     * Processing order:
-     * 1. Apply caster (if registered)
-     * 2. Apply map{FieldName} method (if exists)
-     *
-     * @param string $originalKey Original field name from database
-     * @param mixed $value Field value
-     * @param array $data Complete row data from database
-     * @param object|null $query Query object
-     * @return mixed
-     * @throws RuntimeException If caster is registered but cannot be resolved
-     */
-    protected function mapField(string $originalKey, mixed $value, array $data, ?object $query): mixed
+    final protected function snakeToCamel(string $string): string
     {
-        if (isset($this->casters[$originalKey])) {
-            $value = $this->rowMapper->cast($originalKey, $this->casters[$originalKey], $value);
-        }
-
-        $mapper = $this->resolvedMappers[$originalKey] ?? null;
-
-        return $mapper === null ? $value : $this->{$mapper}($value, $data, $query);
+        return RowMapper::snakeToCamel($string);
     }
 
-    /**
-     * Convert snake_case to camelCase
-     *
-     * @param string $string
-     * @return string
-     */
-    protected function snakeToCamel(string $string): string
+    final protected function camelToSnake(string $string): string
     {
-        // Cache only the pure default conversion, never the result of an
-        // overridden hook or mutable mapping policy. Subclasses may call
-        // this method while constructing themselves, before parent setup.
-        return isset($this->rowMapper)
-            ? $this->rowMapper->mappedName($string)
-            : RowMapper::snakeToCamel($string);
+        return (new Snake())->cast($string);
     }
 
-    /**
-     * Convert camelCase to snake_case
-     *
-     * @param string $string
-     * @return string
-     */
-    protected function camelToSnake(string $string): string
-    {
-        return strtolower(preg_replace('/(?<!^)[A-Z]/', '_$0', $string));
-    }
-
-    /**
-     * Pluralize a singular word
-     *
-     * @param string $word
-     * @return string
-     */
     protected function pluralize(string $word): string
     {
         if (preg_match('/[^aeiou]y$/i', $word)) {
@@ -258,8 +159,7 @@ abstract class DataFetcher
     /**
      * Build select query
      *
-     * @param object|null $query
-     * @return SelectQuery
+     * @return SelectQuery<array<string, mixed>>
      */
     protected function select(?object $query): SelectQuery
     {
@@ -267,7 +167,7 @@ abstract class DataFetcher
             ->select($this->getColumns($query))
             ->from($this->getTableName());
 
-        return $this->apply($select, $query);
+        return $this->applyFilters($select, $query);
     }
 
     /**
@@ -278,61 +178,88 @@ abstract class DataFetcher
      * 2. Batch-load relations via loadRelations()
      * 3. Wrap in Paginator if applicable
      *
-     * @param iterable $rows
-     * @param int|null $count
-     * @param object|null $query
-     * @return iterable|Paginator
+     * @param iterable<array<string, mixed>> $rows
+     * @return list<array<string, mixed>|object>|Paginator<array<string, mixed>|object>
      */
-    protected function fetchResults(iterable $rows, ?int $count, ?object $query): iterable|Paginator
-    {
-        if ($rows instanceof SelectQuery) {
-            $rows = PaginationOrder::forPage($rows);
+    protected function fetchResults(
+        iterable $rows,
+        ?object $query = null,
+        ?FetchMetadata $metadata = null,
+    ): iterable|Paginator {
+        if ($metadata === null && $rows instanceof SelectQuery) {
+            [$rows, $metadata] = $this->prepareSelect($rows, $query);
+        }
+        $limit = $offset = null;
+        if ($query instanceof PaginableInterface) {
+            $limit = $metadata->limit ?? $query->limit;
+            $offset = $metadata->offset ?? $query->offset;
+            PaginationMetadataResolver::validate($limit, $offset);
+        }
+        $loadsRelations = $metadata === null
+            ? $this->relationColumns($query) !== null
+            : $metadata->hiddenColumns !== null;
+        $valueMappers = $this->valueMappers();
+        if ($valueMappers !== []) {
+            RowMapper::validateMappers($valueMappers);
         }
 
-        $hint = $this->paginationExecutor->hint($rows, $count, $query, $this);
         ['results' => $results, 'rawRows' => $rawRows] = ResultReader::read(
             $rows,
             $query,
             $this->fetchRow(...),
-            $this->usesRelations,
+            $valueMappers,
+            $loadsRelations,
+            $metadata->hiddenColumns ?? [],
         );
 
-        if ($this->usesRelations) {
+        if ($loadsRelations) {
             $this->loadRelations($results, $rawRows, $query);
         }
 
-        return $this->paginationExecutor->result($results, $query, $count, $hint);
+        return $limit !== null
+            ? new Paginator($results, $limit, $offset, $metadata?->totalCount, $metadata?->hasNextPage)
+            : $results;
     }
 
     /**
      * Execute fetch operation
      *
-     * @param object|null $query
-     * @return mixed Returns iterable|Paginator by default, but can be overridden by child classes
+     * @return iterable<array<string, mixed>|object>|Paginator<array<string, mixed>|object>
      */
-    protected function doFetch(?object $query = null): mixed
+    protected function doFetch(?object $query = null): iterable|Paginator
     {
-        return $this->paginationExecutor->execute(
-            $this->select($query),
-            $query,
-            $this->fetchResults(...),
-            $this->countRows(...),
-            $this->overridesFetchResults ? $this : null,
-        );
+        // An override may materialize the selection before calling parent::fetchResults().
+        [$select, $metadata] = $this->prepareSelect($this->select($query), $query);
+
+        return $this->fetchResults($select, $query, $metadata);
+    }
+
+    /**
+     * @param SelectQuery<array<string, mixed>> $source
+     * @return array{iterable<array<string, mixed>>, FetchMetadata}
+     */
+    private function prepareSelect(SelectQuery $source, ?object $query): array
+    {
+        $select = PaginationOrder::forPage(clone $source);
+        $keys = $this->relationColumns($query);
+        $hidden = $keys === null ? null : ProjectionColumns::includeKeys($select, $keys);
+
+        $metadata = PaginationMetadataResolver::metadata($select, $query, $hidden, $this->countRows(...));
+
+        return [ResultReader::input($select, $keys ?? []), $metadata];
     }
 
     /**
      * Apply filters and modifications to select query
      *
-     * @param SelectQuery $select
-     * @param object|null $query
-     * @return SelectQuery
+     * @param SelectQuery<array<string, mixed>> $select
+     * @return SelectQuery<array<string, mixed>>
      */
-    protected function apply(SelectQuery $select, ?object $query): SelectQuery
+    protected function applyFilters(SelectQuery $select, ?object $query): SelectQuery
     {
         if ($query !== null) {
-            foreach ($this->getFilters($query) as $apply) {
-                $select = $apply->apply($select);
+            foreach ($this->getFilters($query) as $filter) {
+                $select = $filter->apply($select);
             }
         }
 
@@ -342,22 +269,32 @@ abstract class DataFetcher
     /**
      * Count total rows for pagination
      *
-     * @param SelectQuery $select
-     * @return int
+     * @param SelectQuery<array<string, mixed>> $select
      */
     protected function countRows(SelectQuery $select): int
     {
-        return $this->paginationExecutor->count($select);
+        return (new RowCountQuery($select))->count();
+    }
+
+    /**
+     * Raw root keys needed by loadRelations(). Return null to skip relation
+     * loading, or an empty list for custom queries that already select their keys.
+     *
+     * @return list<string>|null
+     */
+    protected function relationColumns(?object $query): ?array
+    {
+        return null;
     }
 
     /**
      * Load batch relations after all rows have been transformed.
      *
-     * Override in child classes to load related data efficiently using batch helpers.
+     * Return the required keys from relationColumns() to enable this hook.
      * Called once per fetch operation with all rows, eliminating N+1 queries.
      *
-     * @param array<int, array|object> $results Transformed result rows (by reference)
-     * @param array<int, array>        $rows    Raw database rows (parallel index to $results)
+     * @param list<array<string, mixed>|object> $results Transformed result rows (by reference)
+     * @param list<array<string, mixed>>        $rows    Raw database rows (parallel index to $results)
      * @param object|null              $query   Query object
      */
     protected function loadRelations(array &$results, array $rows, ?object $query): void
@@ -393,13 +330,17 @@ abstract class DataFetcher
             return [];
         }
 
-        $relations = is_array($with)
-            ? $with
-            : explode(',', (string) $with);
+        if (!is_string($with) && !is_array($with)) {
+            throw new InvalidArgumentException('Relations must be a list or comma-separated names.');
+        }
+        $relations = is_array($with) ? $with : explode(',', $with);
 
         $set = [];
         foreach ($relations as $relation) {
-            $relation = trim((string) $relation);
+            if (!is_string($relation)) {
+                throw new InvalidArgumentException('Relation names must be strings.');
+            }
+            $relation = trim($relation);
             if ($relation !== '') {
                 $set[$relation] = true;
             }
@@ -414,11 +355,11 @@ abstract class DataFetcher
      * Collects unique foreign key values from raw rows, executes bounded
      * parameterized queries using database equality, and attaches the related data to each result.
      *
-     * @param array<int, array>  $results    Transformed results (by reference)
-     * @param array<int, array>  $rows       Raw database rows
+     * @param list<array<string, mixed>|object> $results Transformed results (by reference)
+     * @param list<array<string, mixed>>  $rows       Raw database rows
      * @param string             $foreignKey Column name in raw rows (e.g. 'user_id')
      * @param string             $table      Related table name (e.g. 'users')
-     * @param array              $columns    Columns to select from related table
+     * @param array<array-key, mixed> $columns    Columns to select from related table
      * @param string|null        $resultKey  Key in result array (default: foreignKey without '_id' suffix)
      * @param string             $tableKey   Primary key column in related table
      * @param Closure|null       $transform  Transform function for each related row
@@ -433,11 +374,12 @@ abstract class DataFetcher
         string $tableKey = 'id',
         ?Closure $transform = null,
     ): void {
-        $key = $resultKey ?? $this->snakeToCamel(
-            str_ends_with($foreignKey, '_id')
-                ? substr($foreignKey, 0, -3)
-                : $foreignKey
-        );
+        $key = $resultKey;
+        if ($key === null) {
+            $name = str_ends_with($foreignKey, '_id') ? substr($foreignKey, 0, -3) : $foreignKey;
+            $namer = $this->fieldNameMapper();
+            $key = $namer !== null ? $namer($name) : ($this->autoMapToCamelCase ? $this->snakeToCamel($name) : $name);
+        }
 
         $this->relationLoader()->belongsTo(
             $results, $rows, $foreignKey, $table, $columns, $key, $tableKey, $transform,
@@ -451,13 +393,13 @@ abstract class DataFetcher
      * Collects unique local key values, executes bounded parameterized queries
      * on the related table using database equality, groups results, and attaches arrays to each result.
      *
-     * @param array<int, array>  $results    Transformed results (by reference)
-     * @param array<int, array>  $rows       Raw database rows
+     * @param list<array<string, mixed>|object> $results Transformed results (by reference)
+     * @param list<array<string, mixed>>  $rows       Raw database rows
      * @param string             $resultKey  Key in result array to attach relation
      * @param string             $table      Related table name
      * @param string             $foreignKey FK column in related table (e.g. 'post_id')
      * @param string             $localKey   Local column in raw rows (default: 'id')
-     * @param array              $columns    Columns to select from related table
+     * @param array<array-key, mixed> $columns    Columns to select from related table
      * @param Closure|null       $transform  Transform function for each related row
      */
     protected function batchHasMany(
@@ -482,8 +424,8 @@ abstract class DataFetcher
      * Executes bounded JOIN queries between the related table and pivot table,
      * groups results by the local key, and attaches arrays to each result.
      *
-     * @param array<int, array>  $results         Transformed results (by reference)
-     * @param array<int, array>  $rows            Raw database rows
+     * @param list<array<string, mixed>|object> $results Transformed results (by reference)
+     * @param list<array<string, mixed>>  $rows            Raw database rows
      * @param string             $resultKey       Key in result array to attach relation
      * @param string             $relatedTable    Related entity table (e.g. 'tags')
      * @param string             $pivotTable      Pivot table name (e.g. 'post_tags')
@@ -491,7 +433,7 @@ abstract class DataFetcher
      * @param string             $pivotForeignKey FK in pivot pointing to related entity (e.g. 'tag_id')
      * @param string             $localKey        Local PK column in raw rows (default: 'id')
      * @param string             $relatedKey      Related PK column (default: 'id')
-     * @param array              $columns         Columns to select from related table
+     * @param array<array-key, mixed> $columns         Columns to select from related table
      * @param Closure|null       $transform       Transform function for each related row
      */
     protected function batchBelongsToMany(
@@ -534,8 +476,7 @@ abstract class DataFetcher
     /**
      * Get apply strategies for query
      *
-     * @param object|null $query
-     * @return Generator<int, FilterInterface>
+     * @return iterable<int, FilterInterface>
      */
     protected function getFilters(?object $query): iterable
     {
@@ -551,12 +492,14 @@ abstract class DataFetcher
     /**
      * Get columns to select
      *
-     * @param object|null $query
-     * @return array
+     * @return list<string>
      */
     protected function getColumns(?object $query): array
     {
         $allowed = $this->selectableColumns();
+        if ($allowed === [] && !$query instanceof SelectableInterface) {
+            return ['*'];
+        }
 
         return ProjectionColumns::select(
             $query instanceof SelectableInterface ? $query->columns : null,
@@ -565,20 +508,20 @@ abstract class DataFetcher
     }
 
     /**
-     * Public field names mapped to trusted database columns. Null retains the
-     * infrastructure-only contract for trusted query DTOs.
+     * Public names mapped to database columns. A selectable query always
+     * needs a non-empty projection, even when it omits its column list.
      *
-     * @return array<string, string>|null
+     * @return array<string, string>
      */
-    protected function selectableColumns(): ?array
+    protected function selectableColumns(): array
     {
-        return null;
+        return [];
     }
 
-    /** @return array<string, string>|null */
-    protected function sortableColumns(): ?array
+    /** @return array<string, string> */
+    protected function sortableColumns(): array
     {
-        return null;
+        return [];
     }
 
     /**
@@ -588,15 +531,9 @@ abstract class DataFetcher
      * - ListingFetcher -> listings
      * - UserFetcher -> users
      * - ProductCategoryFetcher -> product_categories
-     *
-     * @return string
      */
     protected function getTableName(): string
     {
-        if ($this->tableName === null) {
-            $this->tableName = $this->resolveTableName();
-        }
-
-        return $this->tableName;
+        return $this->tableName ??= $this->resolveTableName();
     }
 }

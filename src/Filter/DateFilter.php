@@ -6,6 +6,7 @@ namespace Componenta\Cycle\Filter;
 
 use Componenta\Cycle\FilterInterface;
 use Componenta\Cycle\Internal\CalendarExpression;
+use Componenta\Cycle\Internal\FilterPredicate;
 use Componenta\Cycle\Internal\SqlIdentifier;
 use Cycle\Database\Injection\Fragment;
 use Cycle\Database\Injection\Parameter;
@@ -14,7 +15,7 @@ use Cycle\Database\Query\SelectQuery;
 /**
  * Smart date filter supporting ranges and specific dates.
  *
- * Accepts array from DateFilterCaster:
+ * Accepts calendar dates from Componenta\Caster\Temporal\Dates.
  * - ['from' => 'Y-m-d']              - from date (>=)
  * - ['to' => 'Y-m-d']                - through the end date (exclusive next midnight)
  * - ['from' => 'Y-m-d', 'to' => ...] - range
@@ -23,11 +24,11 @@ use Cycle\Database\Query\SelectQuery;
 final readonly class DateFilter implements FilterInterface
 {
     /**
-     * @param array{from?: string, to?: string, dates?: list<string>} $date
+     * @param array<string, mixed>|null $date Null omits the predicate. An empty selection matches nothing.
      * @param non-empty-string $column
      */
     public function __construct(
-        private array $date,
+        private ?array $date,
         private string $column = 'created_at',
     ) {
         SqlIdentifier::assertColumn($this->column);
@@ -35,6 +36,19 @@ final readonly class DateFilter implements FilterInterface
 
     public function apply(SelectQuery $query): SelectQuery
     {
+        if ($this->date === null) {
+            return $query;
+        }
+        FilterPredicate::groupAlternatives($query);
+        if ($this->date === []) {
+            return $query->where(new Fragment('1 = 0'));
+        }
+        if (array_diff_key($this->date, ['dates' => true, 'from' => true, 'to' => true]) !== []
+            || in_array(null, $this->date, true)
+            || (isset($this->date['dates']) && count($this->date) !== 1)
+        ) {
+            throw new \InvalidArgumentException('Use either a list of dates or a calendar range.');
+        }
         if (isset($this->date['dates'])) {
             if (!is_array($this->date['dates']) || !array_is_list($this->date['dates'])) {
                 throw new \InvalidArgumentException('Specific dates must be a list of dates.');
@@ -60,7 +74,7 @@ final readonly class DateFilter implements FilterInterface
         $format = $query->getDriver()?->getType() === 'SQLite' ? 'Y-m-d' : 'Y-m-d H:i:s';
 
         if ($from !== null) {
-            $query = $query->where($this->column, '>=', $from->format($format));
+            $query = $query->where(SqlIdentifier::column($query, $this->column), '>=', $from->format($format));
         }
 
         if ($to !== null) {
@@ -70,7 +84,7 @@ final readonly class DateFilter implements FilterInterface
                 // A lexical sentinel after every valid four-digit ISO value
                 // on the final day, including fractional seconds. Do not
                 // ask SQLite DATE() to round the last representable second.
-                $query = $query->where($this->column, '<', '9999-12-32');
+                $query = $query->where(SqlIdentifier::column($query, $this->column), '<', '9999-12-32');
             } elseif ($next->format('Y') === '10000' && in_array($driver, ['MySQL', 'SQLServer'], true)) {
                 // These dialects cannot represent the following midnight.
                 // Compare the calendar date only for this terminal bound;
@@ -81,7 +95,7 @@ final readonly class DateFilter implements FilterInterface
                     $to->format('Y-m-d'),
                 );
             } else {
-                $query = $query->where($this->column, '<', $next->format($format));
+                $query = $query->where(SqlIdentifier::column($query, $this->column), '<', $next->format($format));
             }
         }
 

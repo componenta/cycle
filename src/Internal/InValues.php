@@ -16,6 +16,7 @@ use Cycle\Database\Injection\ParameterInterface;
  */
 final class InValues
 {
+    /** @param array<array-key, mixed> $values */
     public static function parameter(array $values): Parameter
     {
         $hasFragments = false;

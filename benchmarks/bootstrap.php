@@ -9,11 +9,7 @@ use RuntimeException;
 require_once dirname(__DIR__) . '/vendor/autoload.php';
 
 $root = getenv('CYCLE_BENCH_SOURCE_ROOT');
-$fetcherSource = getenv('CYCLE_BENCH_FETCHER_SOURCE');
 if ($root !== false && $root !== '') {
-    if ($fetcherSource !== false && $fetcherSource !== '') {
-        throw new RuntimeException('Choose either a full source root or the historical DataFetcher file.');
-    }
     $root = realpath($root);
     if ($root === false || !is_dir($root) || !is_file($root . '/DataFetcher.php')) {
         throw new RuntimeException('CYCLE_BENCH_SOURCE_ROOT must point to the package src directory.');
@@ -31,8 +27,6 @@ if ($root !== false && $root !== '') {
         }
         require $file;
     }, prepend: true);
-} elseif ($fetcherSource !== false && $fetcherSource !== '') {
-    require $fetcherSource;
 }
 
 function check(bool $condition): void

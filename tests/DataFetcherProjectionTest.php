@@ -35,12 +35,12 @@ class ProjectionFetcher extends DataFetcher
 
 final class PublicProjectionFetcher extends ProjectionFetcher
 {
-    protected function selectableColumns(): ?array
+    protected function selectableColumns(): array
     {
         return ['identifier' => 'id', 'title' => 'title'];
     }
 
-    protected function sortableColumns(): ?array
+    protected function sortableColumns(): array
     {
         return ['identifier' => 'id'];
     }
@@ -78,6 +78,28 @@ it('rejects unlisted public sort columns', function (): void {
     $fetch(new ProjectionQuery(orderBy: ['secret' => Direction::ASC]));
 });
 
+it('requires explicit column permissions for dynamic selection and ordering', function (ProjectionQuery $query): void {
+    $fetch = new ProjectionFetcher(dataFetcherProjectionDatabase());
+    expect(fn () => $fetch($query))->toThrow(\InvalidArgumentException::class);
+})->with([
+    'explicit column' => [new ProjectionQuery(['secret'])],
+    'implicit wildcard' => [new ProjectionQuery()],
+    'order by an unlisted column' => [new ProjectionQuery(['title'], ['secret' => Direction::ASC])],
+]);
+
+it('rejects ordering without permissions even when selection is configured', function (): void {
+    $fetch = new class(dataFetcherProjectionDatabase()) extends ProjectionFetcher {
+        protected function selectableColumns(): array
+        {
+            return ['title' => 'title'];
+        }
+    };
+
+    expect($fetch(new ProjectionQuery()))->toBe([['title' => 'one'], ['title' => 'two']]);
+    expect(fn () => $fetch(new ProjectionQuery(orderBy: ['secret' => Direction::DESC])))
+        ->toThrow(\InvalidArgumentException::class);
+});
+
 it('rejects non string requested columns even if they can be coerced to strings', function (): void {
     $fetch = new PublicProjectionFetcher(dataFetcherProjectionDatabase());
     $this->expectException(\InvalidArgumentException::class);
@@ -87,7 +109,12 @@ it('rejects non string requested columns even if they can be coerced to strings'
 });
 
 it('trusted query rejects sql expressions as requested columns', function (): void {
-    $fetch = new ProjectionFetcher(dataFetcherProjectionDatabase());
+    $fetch = new class(dataFetcherProjectionDatabase()) extends ProjectionFetcher {
+        protected function selectableColumns(): array
+        {
+            return ['LOWER(secret)' => 'LOWER(secret)'];
+        }
+    };
     $this->expectException(\InvalidArgumentException::class);
     $fetch(new ProjectionQuery(['LOWER(secret)']));
 });

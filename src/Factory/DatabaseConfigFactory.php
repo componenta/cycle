@@ -49,11 +49,41 @@ class DatabaseConfigFactory
         };
     }
 
+    /** @return non-empty-string */
+    private static function required(Environment $env, string $key, ?string $default = null): string
+    {
+        $value = $default === null ? $env->string($key) : $env->string($key, $default);
+        if ($value === '') {
+            throw DatabaseConfigException::missingOption($key);
+        }
+
+        return $value;
+    }
+
+    /** @return non-empty-string|null */
+    private static function password(Environment $env): ?string
+    {
+        $value = $env->string('DB_PASSWORD', '');
+        return $value === '' ? null : $value;
+    }
+
+    /** @return int<1, 65535> */
+    private static function port(Environment $env, int $default): int
+    {
+        $port = $env->int('DB_PORT', $default);
+        if ($port < 1 || $port > 65535) {
+            throw new DatabaseConfigException('DB_PORT must be between 1 and 65535.');
+        }
+
+        return $port;
+    }
+
     private function createSQLiteDriverConfig(Environment $env): SQLiteDriverConfig
     {
-        $database = $env->string('DB_NAME');
+        $database = self::required($env, 'DB_NAME');
 
         return new SQLiteDriverConfig(
+            driver: \Componenta\Cycle\Internal\Database\SQLiteDriver::class,
             connection: $database === ':memory:'
                 ? new MemoryConnectionConfig()
                 : new FileConnectionConfig(database: $database),
@@ -64,13 +94,14 @@ class DatabaseConfigFactory
     private function createMySQLDriverConfig(Environment $env): MySQLDriverConfig
     {
         return new MySQLDriverConfig(
+            driver: \Componenta\Cycle\Internal\Database\MySQLDriver::class,
             connection: new MySQLTcpConnectionConfig(
-                database: $env->string('DB_NAME'),
-                host: $env->string('DB_HOST', '127.0.0.1'),
-                port: $env->int('DB_PORT', 3306),
+                database: self::required($env, 'DB_NAME'),
+                host: self::required($env, 'DB_HOST', '127.0.0.1'),
+                port: self::port($env, 3306),
                 charset: 'utf8mb4',
-                user: $env->string('DB_USER'),
-                password: $env->string('DB_PASSWORD', ''),
+                user: self::required($env, 'DB_USER'),
+                password: self::password($env),
                 // DBAL's legacy SET NAMES UTF8 initialization would
                 // override the DSN and discard four-byte Unicode support.
                 // 1002 is PDO MySQL's initialization-command option (also
@@ -84,14 +115,15 @@ class DatabaseConfigFactory
     private function createPostgresDriverConfig(Environment $env): PostgresDriverConfig
     {
         return new PostgresDriverConfig(
+            driver: \Componenta\Cycle\Internal\Database\PostgresDriver::class,
             connection: new PostgresTcpConnectionConfig(
-                database: $env->string('DB_NAME'),
-                host: $env->string('DB_HOST', '127.0.0.1'),
-                port: $env->int('DB_PORT', 5432),
-                user: $env->string('DB_USER'),
-                password: $env->string('DB_PASSWORD', ''),
+                database: self::required($env, 'DB_NAME'),
+                host: self::required($env, 'DB_HOST', '127.0.0.1'),
+                port: self::port($env, 5432),
+                user: self::required($env, 'DB_USER'),
+                password: self::password($env),
             ),
-            schema: $env->string('DB_SCHEMA', 'public'),
+            schema: self::required($env, 'DB_SCHEMA', 'public'),
             queryCache: false,
         );
     }
@@ -99,13 +131,14 @@ class DatabaseConfigFactory
     private function createSQLServerDriverConfig(Environment $env): SQLServerDriverConfig
     {
         return new SQLServerDriverConfig(
+            driver: \Componenta\Cycle\Internal\Database\SQLServerDriver::class,
             connection: new SQLServerTcpConnectionConfig(
-                database: $env->string('DB_NAME'),
-                host: $env->string('DB_HOST', '127.0.0.1'),
-                port: $env->int('DB_PORT', 1433),
+                database: self::required($env, 'DB_NAME'),
+                host: self::required($env, 'DB_HOST', '127.0.0.1'),
+                port: self::port($env, 1433),
                 trustServerCertificate: $env->bool('DB_TRUST_SERVER_CERTIFICATE', false),
-                user: $env->string('DB_USER'),
-                password: $env->string('DB_PASSWORD', ''),
+                user: self::required($env, 'DB_USER'),
+                password: self::password($env),
             ),
             queryCache: false,
         );

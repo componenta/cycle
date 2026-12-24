@@ -4,39 +4,22 @@ declare(strict_types=1);
 
 namespace Componenta\Cycle\Tests;
 
-use Componenta\Config\ConfigFactory;
-use Componenta\Config\Environment;
-use Componenta\Cycle\ConfigProvider;
 use Componenta\Cycle\DataFetcher;
-use Componenta\DI\ContainerFactory;
+use Componenta\Cycle\Tests\Support\DatabaseFixture;
 use Cycle\Database\DatabaseInterface;
-use Cycle\Database\DatabaseManager;
 use Cycle\Database\Query\SelectQuery;
 use PHPUnit\Framework\Assert;
 use Psr\Log\AbstractLogger;
 
-function manyToManyProjectionDatabase(): DatabaseInterface
-{
-    $settings = ['DB_DRIVER' => 'sqlite', 'DB_NAME' => ':memory:'];
-    foreach (['DRIVER', 'NAME', 'HOST', 'PORT', 'USER', 'PASSWORD', 'SCHEMA', 'TRUST_SERVER_CERTIFICATE'] as $key) {
-        $value = getenv('CYCLE_TEST_DB_' . $key);
-        if ($value !== false) {
-            $settings['DB_' . $key] = $value;
-        }
-    }
-
-    $composition = (new ConfigFactory())->create(new Environment($settings), new ConfigProvider());
-
-    return (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->service(DatabaseManager::class)->database();
-}
+require_once __DIR__ . '/Support/DatabaseFixture.php';
 
 it('preserves related projections when pivot keys collide with column names', function (array $columns, bool $transform): void {
-    $db = manyToManyProjectionDatabase();
+    $db = DatabaseFixture::database();
+    $tables = new DatabaseFixture($db);
     try {
-        $db->execute('CREATE TABLE cycle_test_mtm_roots (id INTEGER)');
-        $db->execute('CREATE TABLE cycle_test_mtm_tags (id INTEGER, _pivot_local_key VARCHAR(32), root_id VARCHAR(32))');
-        $db->execute('CREATE TABLE cycle_test_mtm_pivot (root_id INTEGER, tag_id INTEGER)');
+        $tables->table('cycle_test_mtm_roots', 'id INTEGER');
+        $tables->table('cycle_test_mtm_tags', 'id INTEGER, _pivot_local_key VARCHAR(32), root_id VARCHAR(32)');
+        $tables->table('cycle_test_mtm_pivot', 'root_id INTEGER, tag_id INTEGER');
         $db->execute('INSERT INTO cycle_test_mtm_roots VALUES (1), (2), (3)');
         $db->execute("INSERT INTO cycle_test_mtm_tags VALUES (7, 'first', 'original-a'), (8, 'second', 'original-b')");
         $db->execute('INSERT INTO cycle_test_mtm_pivot VALUES (1, 7), (2, 7), (2, 8)');
@@ -72,9 +55,7 @@ it('preserves related projections when pivot keys collide with column names', fu
         Assert::assertSame(['id' => $id(3), 'tags' => []], $rows[2]);
         expect($fetcher->transformCalls)->toBe($transform ? 3 : 0);
     } finally {
-        foreach (['cycle_test_mtm_pivot', 'cycle_test_mtm_tags', 'cycle_test_mtm_roots'] as $table) {
-            $db->execute('DROP TABLE IF EXISTS ' . $table);
-        }
+        $tables->cleanup();
     }
 })->with(static function (): iterable {
     yield 'wildcard' => [['*'], false];
@@ -104,6 +85,11 @@ final class PivotProjectionFetcher extends DataFetcher
     protected function select(?object $query): SelectQuery
     {
         return parent::select($query)->orderBy('id');
+    }
+
+    protected function relationColumns(?object $query): array
+    {
+        return [];
     }
 
     protected function loadRelations(array &$results, array $rows, ?object $query): void

@@ -10,9 +10,6 @@ final class ConfigKey extends \Componenta\Config\ConfigKey
 
     public const string ROOT = 'Componenta\Cycle::cycle';
 
-    // Database
-    public const string DATABASE = 'Componenta\Cycle::database';
-
     // Entities
     public const string ENTITIES = 'Componenta\Cycle::entities';
 

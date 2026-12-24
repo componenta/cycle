@@ -4,14 +4,12 @@ declare(strict_types=1);
 
 namespace Componenta\Cycle\Benchmark;
 
-use Componenta\Config\ConfigFactory;
-use Componenta\Config\Environment;
-use Componenta\Cycle\ConfigProvider;
-use Componenta\DI\ContainerFactory;
+use Componenta\Cycle\Tests\Support\DatabaseFixture;
 use Cycle\Database\DatabaseInterface;
-use Cycle\Database\DatabaseManager;
 use Cycle\Database\Injection\Parameter;
 use PhpBench\Attributes as Bench;
+
+require_once __DIR__ . '/../tests/Support/DatabaseFixture.php';
 
 #[Bench\Iterations(5)]
 #[Bench\BeforeMethods('prepare')]
@@ -21,6 +19,7 @@ final class RelationDatabaseBench
 {
     private const int ROWS = 1200;
     private DatabaseInterface $db;
+    private ?DatabaseFixture $tables = null;
     private DatabaseRelationFetcher $fetcher;
 
     public function provideKeys(): iterable
@@ -34,18 +33,18 @@ final class RelationDatabaseBench
 
     public function prepare(array $params): void
     {
-        $settings = ['DB_DRIVER' => 'sqlite', 'DB_NAME' => ':memory:'];
-        foreach (['DRIVER', 'NAME', 'HOST', 'PORT', 'USER', 'PASSWORD', 'SCHEMA', 'TRUST_SERVER_CERTIFICATE'] as $name) {
-            $value = getenv('CYCLE_TEST_DB_' . $name);
-            if ($value !== false) {
-                $settings['DB_' . $name] = $value;
-            }
+        $this->db = DatabaseFixture::database();
+        $this->tables = new DatabaseFixture($this->db);
+        try {
+            $this->populate($params);
+        } catch (\Throwable $error) {
+            $this->cleanup();
+            throw $error;
         }
-        $composition = (new ConfigFactory())->create(new Environment($settings), new ConfigProvider());
-        $this->db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-            ->service(DatabaseManager::class)->database();
-        $this->cleanup();
+    }
 
+    private function populate(array $params): void
+    {
         $binary = $params['binary'];
         $type = !$binary ? 'INTEGER' : match ($this->db->getType()) {
             'Postgres' => 'BYTEA',
@@ -63,11 +62,11 @@ final class RelationDatabaseBench
             };
         }
         $rootType = $kind === 'numeric-text' ? 'VARCHAR(32)' : $type;
-        $this->db->execute("CREATE TABLE cycle_bench_roots (seq INTEGER PRIMARY KEY, id $rootType NOT NULL UNIQUE, owner_id $rootType NOT NULL)");
-        $this->db->execute("CREATE TABLE cycle_bench_owners (id $type PRIMARY KEY, seq INTEGER NOT NULL)");
-        $this->db->execute("CREATE TABLE cycle_bench_children (root_id $type NOT NULL, seq INTEGER NOT NULL)");
-        $this->db->execute("CREATE TABLE cycle_bench_tags (id $type PRIMARY KEY, seq INTEGER NOT NULL)");
-        $this->db->execute("CREATE TABLE cycle_bench_pivot (root_id $type NOT NULL, tag_id $type NOT NULL)");
+        $this->tables->table('cycle_bench_roots', "seq INTEGER PRIMARY KEY, id $rootType NOT NULL UNIQUE, owner_id $rootType NOT NULL");
+        $this->tables->table('cycle_bench_owners', "id $type PRIMARY KEY, seq INTEGER NOT NULL");
+        $this->tables->table('cycle_bench_children', "root_id $type NOT NULL, seq INTEGER NOT NULL");
+        $this->tables->table('cycle_bench_tags', "id $type PRIMARY KEY, seq INTEGER NOT NULL");
+        $this->tables->table('cycle_bench_pivot', "root_id $type NOT NULL, tag_id $type NOT NULL");
         $this->db->execute('CREATE INDEX cycle_bench_children_root ON cycle_bench_children(root_id)');
         $this->db->execute('CREATE INDEX cycle_bench_pivot_root ON cycle_bench_pivot(root_id)');
         $key = static fn (int $i): Parameter => $binary
@@ -106,9 +105,8 @@ final class RelationDatabaseBench
 
     public function cleanup(): void
     {
-        foreach (['pivot', 'tags', 'children', 'owners', 'roots'] as $table) {
-            $this->db->execute('DROP TABLE IF EXISTS cycle_bench_' . $table);
-        }
+        $this->tables?->cleanup();
+        $this->tables = null;
     }
 
     private static function verify(array $rows, int $size): void

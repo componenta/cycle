@@ -3,18 +3,18 @@ declare(strict_types=1);
 
 namespace Componenta\Cycle\Tests;
 
-use Componenta\Config\ConfigFactory;
-use Componenta\Config\Environment;
 use Componenta\Cycle\DataFetcher;
+use Componenta\Cycle\FetchMetadata;
 use Componenta\Cycle\Query\PaginableInterface;
 use Componenta\Cycle\Query\RequiresTotalCountInterface;
-use Componenta\DI\ContainerFactory;
+use Componenta\Cycle\Tests\Support\DatabaseFixture;
 use Componenta\Stdlib\Paginator;
 use Cycle\Database\DatabaseInterface;
-use Cycle\Database\DatabaseManager;
 use Cycle\Database\Injection\Fragment;
 use Cycle\Database\Query\SelectQuery;
 use PHPUnit\Framework\Assert;
+
+require_once __DIR__ . '/Support/DatabaseFixture.php';
 
 function dataFetcherPaginationDriverRows(DatabaseInterface $db, array $rows): array
 {
@@ -31,25 +31,8 @@ function dataFetcherPaginationDriverRows(DatabaseInterface $db, array $rows): ar
     );
 }
 
-function dataFetcherPaginationDatabase(): DatabaseInterface
-{
-    $settings = ['DB_DRIVER' => 'sqlite', 'DB_NAME' => ':memory:'];
-    foreach (['DRIVER', 'NAME', 'HOST', 'PORT', 'USER', 'PASSWORD', 'SCHEMA', 'TRUST_SERVER_CERTIFICATE'] as $key) {
-        $value = getenv('CYCLE_TEST_DB_' . $key);
-        if ($value !== false) {
-            $settings['DB_' . $key] = $value;
-        }
-    }
-    $composition = (new ConfigFactory())->create(
-        new Environment($settings),
-        new \Componenta\Cycle\ConfigProvider(),
-    );
-    return (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->service(DatabaseManager::class)->database();
-}
-
 it('preserves result transformations with and without totals', function (int $offset, array $expected, bool $hasNext, bool $materialize): void {
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     $source = $db->select('id')->from(new Fragment('(SELECT 1 AS id UNION ALL SELECT 2) AS items'))->orderBy('id');
     $fetcher = new ResultTransformingPaginationFetcher($db, $source, $materialize);
 
@@ -69,7 +52,7 @@ it('preserves result transformations with and without totals', function (int $of
 });
 
 it('nested fetches preserve outer pagination', function (bool $throw): void {
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     $source = $db->select('id')->from(new Fragment('(SELECT 1 AS id UNION ALL SELECT 2) AS items'))->orderBy('id');
     $fetcher = new ResultTransformingPaginationFetcher($db, $source, true);
     $outerQuery = new Page(1, 1);
@@ -104,7 +87,7 @@ it('nested fetches preserve outer pagination', function (bool $throw): void {
 });
 
 it('concurrent fetches keep their own pagination', function (): void {
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     $source = $db->select('id')->from(new Fragment('(SELECT 1 AS id UNION ALL SELECT 2) AS items'))->orderBy('id');
     $fetcher = new ResultTransformingPaginationFetcher($db, $source, true);
     $fetcher->beforeResults = static function (): void { \Fiber::suspend(); };
@@ -122,18 +105,18 @@ it('concurrent fetches keep their own pagination', function (): void {
     expect($first->getReturn()->hasNextPage)->toBeTrue();
 });
 
-it('cloned fetcher does not inherit an active pagination hint in the same fiber', function (): void {
-    $db = dataFetcherPaginationDatabase();
+it('keeps pagination local to each select with a shared page object', function (bool $clone): void {
+    $db = DatabaseFixture::database();
     $source = $db->select('id')->from(new Fragment('(SELECT 1 AS id UNION ALL SELECT 2 AS id) AS items'))->orderBy('id');
     $single = $db->select('id')->from(new Fragment('(SELECT 9 AS id) AS single_item'))->limit(1)->offset(0);
     $fetcher = new ResultTransformingPaginationFetcher($db, $source, true);
     $query = new Page(1);
 
     $expected = dataFetcherPaginationDriverRows($db, [['id' => 9]]);
-    $fetcher->beforeResults = static function (object $current) use ($fetcher, $single, $query, $expected): void {
+    $fetcher->beforeResults = static function (object $current) use ($fetcher, $single, $query, $expected, $clone): void {
         expect($current)->toBe($query);
-        $cloned = clone $fetcher;
-        $page = $cloned->fetchDirect($single, $query);
+        $inner = $clone ? clone $fetcher : $fetcher;
+        $page = $inner->fetchDirect($single, $query);
         expect($page->results)->toBe($expected);
         expect($page->hasNextPage)->toBeFalse();
     };
@@ -144,10 +127,10 @@ it('cloned fetcher does not inherit an active pagination hint in the same fiber'
 
     expect($page->results)->toBe([['label' => 'item 1']]);
     expect($page->hasNextPage)->toBeTrue();
-});
+})->with(['same fetcher' => [false], 'clone' => [true]]);
 
 it('total count counts distinct result rows', function (bool $join, int $limit, int $offset, array $expected): void {
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     $select = $db->select('category')->from(new Fragment(
         "(SELECT 'one' AS category UNION ALL SELECT 'one' UNION ALL SELECT 'two') AS items",
     ))->distinct()->orderBy('category');
@@ -168,7 +151,7 @@ it('total count counts distinct result rows', function (bool $join, int $limit, 
 });
 
 it('total count preserves grouping having and bound parameters', function (): void {
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     $select = $db->select('category', new Fragment('COUNT(*) AS quantity'))->from(new Fragment(
         "(SELECT 'one' AS category UNION ALL SELECT 'one' UNION ALL SELECT 'two') AS items",
     ))->where('category', '!=', 'excluded')->groupBy('category')->having(new Fragment('COUNT(*)'), '>', 1);
@@ -184,7 +167,7 @@ it('total count preserves grouping having and bound parameters', function (): vo
 });
 
 it('total count preserves all selected fields', function (): void {
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     $fetcher = new PaginationFetcher($db, $db->select('id', '_row_count')
         ->from(new Fragment('(SELECT 1 AS id, 73 AS _row_count) AS items')));
 
@@ -195,7 +178,7 @@ it('total count preserves all selected fields', function (): void {
 });
 
 it('total count accepts duplicate output column names', function (array $columns): void {
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     $source = $db->select($columns)->from(new Fragment('(SELECT 1 AS id) AS a, (SELECT 2 AS id) AS b'));
     // PDO does not guarantee which duplicate name survives associative fetching.
     $expected = $source->fetchAll();
@@ -215,7 +198,7 @@ it('total count accepts duplicate output column names', function (array $columns
 });
 
 it('total counts aggregate result rows', function (bool $empty, int $offset, array $expected): void {
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     $source = $db->select(new Fragment('COUNT(*) AS quantity'))
         ->from(new Fragment('(SELECT 1 AS id UNION ALL SELECT 2) AS items'));
     if ($empty) {
@@ -235,7 +218,7 @@ it('total counts aggregate result rows', function (bool $empty, int $offset, arr
 });
 
 it('total counts all union arms', function (): void {
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     $source = $db->select('id')
         ->from(new Fragment('(SELECT 1 AS id UNION ALL SELECT 2) AS first_items'))
         ->where('id', '>', 1)
@@ -254,7 +237,7 @@ it('total counts all union arms', function (): void {
 });
 
 it('pagination does not evaluate fields outside the page', function (): void {
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     $integerType = $db->getType() === 'MySQL' ? 'SIGNED' : 'BIGINT';
     $fetcher = new PaginationFetcher($db, $db->select(new Fragment(
         "abs(CASE WHEN id < 2 THEN id ELSE CAST('-9223372036854775808' AS {$integerType}) END) AS value",
@@ -272,7 +255,7 @@ it('pagination does not evaluate fields outside the page', function (): void {
 });
 
 it('postgres set returning projection preserves next page and total', function (): void {
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     if ($db->getType() !== 'Postgres') {
         Assert::markTestSkipped('PostgreSQL set-returning select expressions are dialect-specific.');
     }
@@ -291,7 +274,7 @@ it('postgres set returning projection preserves next page and total', function (
 });
 
 it('database manager preserves bound union parameters across repeated reads', function (): void {
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     foreach ([[4, 2, false], [5, 3, true], [4, 2, false]] as [$upperBound, $total, $hasNext]) {
         $source = $db->select('id')
             ->from(new Fragment('(SELECT 1 AS id UNION ALL SELECT 2) AS first_items'))
@@ -312,7 +295,7 @@ it('database manager preserves bound union parameters across repeated reads', fu
 });
 
 it('page flags agree with and without an exposed total', function (int $limit, int $offset, array $expected, bool $hasNext, bool $customFetch = false): void {
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     $source = $db->select('category')->from(new Fragment(
         "(SELECT 'a' AS category UNION ALL SELECT 'a' UNION ALL SELECT 'b' UNION ALL SELECT 'c') AS items",
     ))->distinct()->orderBy('category');
@@ -336,7 +319,7 @@ it('page flags agree with and without an exposed total', function (int $limit, i
 });
 
 it('next page probe stops when the next page is known', function (bool $distinct): void {
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     $integerType = $db->getType() === 'MySQL' ? 'SIGNED' : 'BIGINT';
     $expression = "abs(CASE WHEN id < 3 THEN id ELSE CAST('-9223372036854775808' AS {$integerType}) END)";
     if ($distinct && $db->getType() === 'Postgres') {
@@ -394,7 +377,7 @@ it('configured my sql preserves parameterized select unions', function (): void 
     if (getenv('CYCLE_TEST_DB_DRIVER') !== 'mysql') {
         Assert::markTestSkipped('Set CYCLE_TEST_DB_DRIVER=mysql to test MySQL SELECT UNION syntax.');
     }
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     $source = $db->select('id')
         ->from(new Fragment('(SELECT 1 AS id UNION ALL SELECT 2) AS first_items'))->where('id', '>', 1)
         ->unionAll($db->select('id')
@@ -411,7 +394,7 @@ it('configured my sql preserves parameterized select unions', function (): void 
 });
 
 it('uses only necessary pagination queries on every supported database', function (): void {
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     $driver = $db->getDriver(DatabaseInterface::READ);
     $db->query('SELECT 1')->close();
     $logger = new class extends \Psr\Log\AbstractLogger {
@@ -472,7 +455,7 @@ it('preserves the projection and cardinality of unordered distinct SQL Server pa
         Assert::markTestSkipped('Set CYCLE_TEST_DB_DRIVER=sqlserver to test unordered SQL Server pagination.');
     }
 
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     $source = $db->select('category')->from(new Fragment(
         "(SELECT 'one' AS category UNION ALL SELECT 'one' UNION ALL SELECT 'two') AS items",
     ))->distinct();
@@ -495,7 +478,7 @@ it('does not expose technical columns on unordered SQL Server pages', function (
         Assert::markTestSkipped('This scenario requires SQL Server.');
     }
 
-    $db = dataFetcherPaginationDatabase();
+    $db = DatabaseFixture::database();
     $source = $db->select('id')->from(new Fragment('(SELECT 7 AS id UNION ALL SELECT 8) AS items'));
     $fetcher = new PaginationFetcher($db, $source);
 
@@ -539,7 +522,7 @@ final class PaginationFetcher extends DataFetcher
     protected bool $autoMapToCamelCase = false;
     public function __construct(DatabaseInterface $db, private SelectQuery $source) { parent::__construct($db); }
     public function __invoke(PaginableInterface $query): Paginator { return $this->doFetch($query); }
-    protected function select(?object $query): SelectQuery { return $this->apply(clone $this->source, $query); }
+    protected function select(?object $query): SelectQuery { return $this->applyFilters(clone $this->source, $query); }
 }
 
 final class CustomPaginationFetcher extends DataFetcher
@@ -548,9 +531,8 @@ final class CustomPaginationFetcher extends DataFetcher
     public function __construct(DatabaseInterface $db, private SelectQuery $source) { parent::__construct($db); }
     public function __invoke(PaginableInterface $query): Paginator
     {
-        $select = $this->apply(clone $this->source, $query);
-        $count = $query instanceof RequiresTotalCountInterface ? $this->countRows($select) : null;
-        return $this->fetchResults($select, $count, $query);
+        $select = $this->applyFilters(clone $this->source, $query);
+        return $this->fetchResults($select, $query);
     }
 }
 
@@ -560,18 +542,18 @@ final class ResultTransformingPaginationFetcher extends DataFetcher
 
     public function __construct(DatabaseInterface $db, private SelectQuery $source, private bool $materialize = false) { parent::__construct($db); }
     public function __invoke(PaginableInterface $query): Paginator { return $this->doFetch($query); }
-    protected function select(?object $query): SelectQuery { return $this->apply(clone $this->source, $query); }
+    protected function select(?object $query): SelectQuery { return $this->applyFilters(clone $this->source, $query); }
 
     public function fetchDirect(SelectQuery $select, PaginableInterface $query): Paginator
     {
-        return parent::fetchResults($select, null, $query);
+        return parent::fetchResults($select, $query);
     }
 
-    protected function fetchResults(iterable $rows, ?int $count, ?object $query): iterable|Paginator
+    protected function fetchResults(iterable $rows, ?object $query = null, ?FetchMetadata $metadata = null): iterable|Paginator
     {
         if ($this->materialize) { $rows = iterator_to_array($rows); }
         ($this->beforeResults)?->__invoke($query);
-        $page = parent::fetchResults($rows, $count, $query);
+        $page = parent::fetchResults($rows, $query, $metadata);
         return new Paginator(
             array_map(static fn (array $row): array => ['label' => 'item ' . $row['id']], $page->results),
             $page->limit,
@@ -587,6 +569,94 @@ final class DirectRowsPaginationFetcher extends DataFetcher
 {
     public function __invoke(iterable $rows, ?int $count, PaginableInterface $query): Paginator
     {
-        return $this->fetchResults($rows, $count, $query);
+        return $this->fetchResults($rows, $query, new FetchMetadata(totalCount: $count));
     }
 }
+
+it('binds projection parameters before the source and predicate on every page and count', function (): void {
+    $db = DatabaseFixture::database();
+    $type = $db->getType() === 'MySQL' ? 'SIGNED' : 'INTEGER';
+    $source = $db->select(new Fragment('x - ? AS y', 2))
+        ->from(new Fragment("(SELECT CAST(? AS $type) AS x) AS items", 7))
+        ->where('x', '>', 3)
+        ->orderBy('y');
+
+    foreach ([new CountedPage(1), new Page(1), new CountedPage(1, 1)] as $query) {
+        $page = (new PaginationFetcher($db, $source))($query);
+        expect(array_map('intval', array_column($page->results, 'y')))->toBe($query->offset ? [] : [5])
+            ->and($page->hasNextPage)->toBeFalse()
+            ->and($page->totalCount)->toBe($query instanceof CountedPage ? 1 : null);
+    }
+});
+
+it('keeps the original page bounds when a result callback changes the query', function (): void {
+    $db = DatabaseFixture::database();
+    $source = $db->select('id')->from(new Fragment('(SELECT 7 AS id UNION ALL SELECT 8) AS items'))->orderBy('id');
+    $fetch = new ResultTransformingPaginationFetcher($db, $source, true);
+    $fetch->beforeResults = static function (Page $page): void {
+        $page->limit = 2;
+        $page->offset = 1;
+    };
+
+    foreach ([new Page(1), new CountedPage(1)] as $query) {
+        $page = $fetch($query);
+        expect($page->results)->toBe([['label' => 'item 7']])
+            ->and($page->offset)->toBe(0)
+            ->and($page->limit)->toBe(1)
+            ->and($page->hasNextPage)->toBeTrue();
+    }
+});
+
+it('preserves expanded parameters and nested select scopes in SQL order', function (): void {
+    $db = DatabaseFixture::database();
+    $type = $db->getType() === 'MySQL' ? 'SIGNED' : 'INTEGER';
+    $inner = $db->select(new Fragment('x - ? AS y', 2))
+        ->from(new Fragment("(SELECT CAST(? AS $type) AS x, CAST(? AS $type) AS z) AS items", [7, 4]))
+        ->where('z', '=', 4);
+    $outer = $db->select(new Fragment('y - ? AS answer', 1))
+        ->from(new \Cycle\Database\Injection\SubQuery($inner, 'derived'))
+        ->where('y', '>', 3);
+    expect((int) $outer->fetchAll()[0]['answer'])->toBe(4);
+    $page = (new PaginationFetcher($db, $outer))(new CountedPage(1));
+    expect($page->totalCount)->toBe(1)
+        ->and((int) $page->results[0]['answer'])->toBe(4);
+});
+
+it('orders mixed select parameters with an externally supplied native DBAL driver', function (): void {
+    $driver = \Cycle\Database\Driver\SQLite\SQLiteDriver::create(
+        new \Cycle\Database\Config\SQLiteDriverConfig(new \Cycle\Database\Config\SQLite\MemoryConnectionConfig()),
+    );
+    $db = new \Cycle\Database\Database('native', '', $driver);
+    $source = $db->select(new Fragment('x - ? AS y', 2))
+        ->from(new Fragment('(SELECT CAST(? AS INTEGER) AS x) AS items', 7))->where('x', '>', 3);
+    $materialized = (clone $source)->columns([new Fragment('x - ? AS id', 2)]);
+    $page = (new ResultTransformingPaginationFetcher($db, $materialized, true))(new CountedPage(1));
+    expect($page->results)->toBe([['label' => 'item 5']]);
+    foreach ([new CountedPage(1), new Page(1)] as $query) {
+        $page = (new PaginationFetcher($db, $source))($query);
+        expect($page->results)->toBe([['y' => 5]])
+            ->and($page->totalCount)->toBe($query instanceof CountedPage ? 1 : null);
+    }
+});
+
+it('keeps the same nested WHERE bindings in the page and its total on a native driver', function (bool $cache): void {
+    $driver = \Cycle\Database\Driver\SQLite\SQLiteDriver::create(
+        new \Cycle\Database\Config\SQLiteDriverConfig(queryCache: $cache),
+    );
+    $db = new \Cycle\Database\Database('native', '', $driver);
+    $db->execute('CREATE TABLE candidates (id INTEGER PRIMARY KEY)');
+    $db->execute('INSERT INTO candidates VALUES (5)');
+    $inner = $db->select(new Fragment('x - ? AS y', 2))
+        ->from(new Fragment('(SELECT CAST(? AS INTEGER) AS x) AS items', 7));
+    $source = $db->select('id')->from('candidates')->where('id', 'IN', $inner);
+    $fetch = new PaginationFetcher($db, $source);
+
+    $page = $fetch(new CountedPage(1));
+    expect($page->totalCount)->toBe(1)
+        ->and($page->results)->toBe([['id' => 5]]);
+
+    $db->execute('INSERT INTO candidates VALUES (-5)');
+    expect($fetch(new Page(1))->results)->toBe([['id' => 5]])
+        ->and((new ResultTransformingPaginationFetcher($db, $source, true))(new CountedPage(1))->results)
+        ->toBe([['label' => 'item 5']]);
+})->with([false, true]);

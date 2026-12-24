@@ -6,6 +6,7 @@ namespace Componenta\Cycle\Filter;
 
 use Componenta\Cycle\FilterInterface;
 use Componenta\Cycle\Internal\InValues;
+use Componenta\Cycle\Internal\FilterPredicate;
 use Componenta\Cycle\Internal\SqlIdentifier;
 use Cycle\Database\Query\SelectQuery;
 
@@ -16,7 +17,7 @@ final readonly class InFilter implements FilterInterface
 {
     /**
      * @param non-empty-string $column
-     * @param array $values
+     * @param array<array-key, mixed> $values
      */
     public function __construct(
         private string $column,
@@ -31,8 +32,9 @@ final readonly class InFilter implements FilterInterface
 
     public function apply(SelectQuery $query): SelectQuery
     {
+        FilterPredicate::groupAlternatives($query);
         return $query->where(
-            $this->column,
+            SqlIdentifier::column($query, $this->column),
             'in',
             InValues::parameter($this->values)
         );

@@ -4,34 +4,17 @@ declare(strict_types=1);
 
 namespace Componenta\Cycle\Tests;
 
-use Componenta\Config\ConfigFactory;
-use Componenta\Config\Environment;
-use Componenta\Cycle\ConfigProvider;
 use Componenta\Cycle\DataFetcher;
-use Componenta\DI\ContainerFactory;
+use Componenta\Cycle\Tests\Support\DatabaseFixture;
 use Cycle\Database\DatabaseInterface;
-use Cycle\Database\DatabaseManager;
 use Cycle\Database\Injection\Fragment;
 use Cycle\Database\Injection\Parameter;
 use Cycle\Database\Query\SelectQuery;
 
-function relationEqualityDatabase(): DatabaseInterface
-{
-    $settings = ['DB_DRIVER' => 'sqlite', 'DB_NAME' => ':memory:'];
-    foreach (['DRIVER', 'NAME', 'HOST', 'PORT', 'USER', 'PASSWORD', 'SCHEMA', 'TRUST_SERVER_CERTIFICATE'] as $key) {
-        $value = getenv('CYCLE_TEST_DB_' . $key);
-        if ($value !== false) {
-            $settings['DB_' . $key] = $value;
-        }
-    }
-
-    $composition = (new ConfigFactory())->create(new Environment($settings), new ConfigProvider());
-    return (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->service(DatabaseManager::class)->database();
-}
+require_once __DIR__ . '/Support/DatabaseFixture.php';
 
 it('matches relation keys using the configured database comparison and retains projection aliases', function (bool $numeric, bool $wildcard): void {
-    $db = relationEqualityDatabase();
+    $db = DatabaseFixture::database();
 
     $type = $numeric ? 'INTEGER' : match ($db->getType()) {
         'MySQL' => 'VARCHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci',
@@ -44,12 +27,13 @@ it('matches relation keys using the configured database comparison and retains p
     $ownerKey = $numeric ? 1 : 'abc';
     $secondKey = $numeric ? 1 : 'ABC';
 
+    $tables = new DatabaseFixture($db);
     try {
-        $db->execute('CREATE TABLE cycle_test_eq_roots (seq INTEGER, id VARCHAR(32), owner_id VARCHAR(32))');
-        $db->execute("CREATE TABLE cycle_test_eq_owners (id $type, label VARCHAR(32))");
-        $db->execute("CREATE TABLE cycle_test_eq_children (id INTEGER, root_id $type)");
-        $db->execute('CREATE TABLE cycle_test_eq_tags (id INTEGER)');
-        $db->execute("CREATE TABLE cycle_test_eq_pivot (root_id $type, tag_id INTEGER)");
+        $tables->table('cycle_test_eq_roots', 'seq INTEGER, id VARCHAR(32), owner_id VARCHAR(32)');
+        $tables->table('cycle_test_eq_owners', "id $type, label VARCHAR(32)");
+        $tables->table('cycle_test_eq_children', "id INTEGER, root_id $type");
+        $tables->table('cycle_test_eq_tags', 'id INTEGER');
+        $tables->table('cycle_test_eq_pivot', "root_id $type, tag_id INTEGER");
 
         foreach ($keys as $index => $key) {
             $db->execute('INSERT INTO cycle_test_eq_roots VALUES (?, ?, ?)', [new Parameter($index + 1), $key, $key]);
@@ -93,9 +77,7 @@ it('matches relation keys using the configured database comparison and retains p
             expect($row['tags'])->toEqualCanonicalizing($expected[$index][2]);
         }
     } finally {
-        foreach (['pivot', 'tags', 'children', 'owners', 'roots'] as $table) {
-            $db->execute('DROP TABLE IF EXISTS cycle_test_eq_' . $table);
-        }
+        $tables->cleanup();
     }
 })->with([
     'numeric target and noncanonical text keys' => [true, false],
@@ -128,6 +110,11 @@ final class DatabaseEqualityFetcher extends DataFetcher
         return parent::select($query)->orderBy('seq');
     }
 
+    protected function relationColumns(?object $query): array
+    {
+        return [];
+    }
+
     protected function loadRelations(array &$results, array $rows, ?object $query): void
     {
         // Alias forces the portable path even on SQLite.
@@ -145,10 +132,11 @@ final class DatabaseEqualityFetcher extends DataFetcher
 }
 
 it('bounds the real parameter count of grouped lookups with bound projection expressions', function (): void {
-    $db = relationEqualityDatabase();
+    $db = DatabaseFixture::database();
+    $tables = new DatabaseFixture($db);
     try {
-        $db->execute('CREATE TABLE cycle_test_bound_roots (id INTEGER, owner_id INTEGER)');
-        $db->execute('CREATE TABLE cycle_test_bound_owners (id INTEGER)');
+        $tables->table('cycle_test_bound_roots', 'id INTEGER, owner_id INTEGER');
+        $tables->table('cycle_test_bound_owners', 'id INTEGER');
         for ($offset = 0; $offset < 501; $offset += 100) {
             $rootValues = [];
             $ownerValues = [];
@@ -188,8 +176,7 @@ it('bounds the real parameter count of grouped lookups with bound projection exp
         };
         expect($logger->reads)->toBe($expectedQueries);
     } finally {
-        $db->execute('DROP TABLE IF EXISTS cycle_test_bound_owners');
-        $db->execute('DROP TABLE IF EXISTS cycle_test_bound_roots');
+        $tables->cleanup();
     }
 });
 
@@ -208,6 +195,11 @@ final class BoundRelationProjectionFetcher extends DataFetcher
     protected function select(?object $query): SelectQuery
     {
         return parent::select($query)->orderBy('id');
+    }
+
+    protected function relationColumns(?object $query): array
+    {
+        return [];
     }
 
     protected function loadRelations(array &$results, array $rows, ?object $query): void

@@ -4,27 +4,16 @@ declare(strict_types=1);
 
 namespace Componenta\Cycle\Tests;
 
-use Componenta\Config\ConfigFactory;
-use Componenta\Config\Environment;
-use Componenta\Cycle\ConfigProvider;
 use Componenta\Cycle\DataFetcher;
-use Componenta\DI\ContainerFactory;
+use Componenta\Cycle\Tests\Support\DatabaseFixture;
 use Cycle\Database\DatabaseInterface;
-use Cycle\Database\DatabaseManager;
 use Cycle\Database\Injection\Parameter;
 use Cycle\Database\Query\SelectQuery;
 
+require_once __DIR__ . '/Support/DatabaseFixture.php';
+
 it('binary keys load all three relation types', function (bool $explicitBinary, int $additionalKeys): void {
-    $settings = ['DB_DRIVER' => 'sqlite', 'DB_NAME' => ':memory:'];
-    foreach (['DRIVER', 'NAME', 'HOST', 'PORT', 'USER', 'PASSWORD', 'SCHEMA', 'TRUST_SERVER_CERTIFICATE'] as $key) {
-        $value = getenv('CYCLE_TEST_DB_' . $key);
-        if ($value !== false) {
-            $settings['DB_' . $key] = $value;
-        }
-    }
-    $composition = (new ConfigFactory())->create(new Environment($settings), new ConfigProvider());
-    $db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->service(DatabaseManager::class)->database();
+    $db = DatabaseFixture::database();
 
     $root = hex2bin('018f00ff0080700080ff000000000001');
     $other = hex2bin('018f00ff0080700080ff000000000002');
@@ -42,12 +31,13 @@ it('binary keys load all three relation types', function (bool $explicitBinary, 
         : $value;
     $seq = static fn (int $value): int|string => $db->getType() === 'SQLServer' ? (string) $value : $value;
 
+    $tables = new DatabaseFixture($db);
     try {
-        $db->execute("CREATE TABLE cycle_test_binary_roots (id $type PRIMARY KEY, owner_id $type, seq INTEGER)");
-        $db->execute("CREATE TABLE cycle_test_binary_owners (id $type PRIMARY KEY, label VARCHAR(32))");
-        $db->execute("CREATE TABLE cycle_test_binary_children (parent_id $type, label VARCHAR(32))");
-        $db->execute("CREATE TABLE cycle_test_binary_tags (id $type PRIMARY KEY, label VARCHAR(32))");
-        $db->execute("CREATE TABLE cycle_test_binary_pivot (root_id $type, tag_id $type)");
+        $tables->table('cycle_test_binary_roots', "id $type PRIMARY KEY, owner_id $type, seq INTEGER");
+        $tables->table('cycle_test_binary_owners', "id $type PRIMARY KEY, label VARCHAR(32)");
+        $tables->table('cycle_test_binary_children', "parent_id $type, label VARCHAR(32)");
+        $tables->table('cycle_test_binary_tags', "id $type PRIMARY KEY, label VARCHAR(32)");
+        $tables->table('cycle_test_binary_pivot', "root_id $type, tag_id $type");
         $db->execute('INSERT INTO cycle_test_binary_roots VALUES (?, ?, 1), (?, NULL, 2)',
             [$binary($root), $binary($owner), $binary($other)]);
         $db->execute('INSERT INTO cycle_test_binary_roots VALUES (?, ?, 3)', [$binary($repeated), $binary($owner)]);
@@ -133,10 +123,7 @@ it('binary keys load all three relation types', function (bool $explicitBinary, 
         };
         expect($logger->reads)->toBe(($additionalKeys === 0 ? 4 : 7) + $metadataReads);
     } finally {
-        foreach (['cycle_test_binary_pivot', 'cycle_test_binary_tags', 'cycle_test_binary_children',
-            'cycle_test_binary_owners', 'cycle_test_binary_roots'] as $table) {
-            $db->execute('DROP TABLE IF EXISTS ' . $table);
-        }
+        $tables->cleanup();
     }
 })->with(static function (): iterable {
     yield 'driver default and automatic bytea detection' => [false, 0];
@@ -165,15 +152,18 @@ final class BinaryRelationsFetcher extends DataFetcher
         return parent::select($query)->orderBy('seq');
     }
 
-    protected function mapId(mixed $value): string
+    protected function valueMappers(): array
+    {
+        return [
+            'id' => $this->formatId(...),
+            'owner_id' => fn (mixed $value): ?string => $value === null ? null : $this->formatId($value),
+        ];
+    }
+
+    private function formatId(mixed $value): string
     {
         // Deliberately consume the PDO stream as an application mapper would.
         return bin2hex(is_resource($value) ? stream_get_contents($value) : $value);
-    }
-
-    protected function mapOwnerId(mixed $value): ?string
-    {
-        return $value === null ? null : $this->mapId($value);
     }
 
     protected function isBinaryRelationKey(string $column): bool
@@ -182,6 +172,11 @@ final class BinaryRelationsFetcher extends DataFetcher
         // SQL Server returns binary keys as strings and needs explicit binding.
         return ($this->explicitBinary || $this->db->getType() === 'SQLServer')
             && in_array($column, ['id', 'owner_id'], true);
+    }
+
+    protected function relationColumns(?object $query): array
+    {
+        return [];
     }
 
     protected function loadRelations(array &$results, array $rows, ?object $query): void

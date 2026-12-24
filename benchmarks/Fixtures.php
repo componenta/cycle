@@ -17,13 +17,18 @@ class RowsFetcher extends DataFetcher
 
     public function __invoke(array $rows): iterable
     {
-        return $this->fetchResults($rows, null, null);
+        return $this->fetchResults($rows);
     }
 }
 
 final class CustomRowsFetcher extends RowsFetcher
 {
-    protected function mapAmount(mixed $value, array $row, ?object $query): int
+    protected function valueMappers(): array
+    {
+        return ['amount' => $this->amount(...)];
+    }
+
+    private function amount(mixed $value, array $row, ?object $query): int
     {
         return (int) $value;
     }
@@ -56,6 +61,11 @@ class PageFetcher extends DataFetcher
 
 final class RelatedPageFetcher extends PageFetcher
 {
+    protected function relationColumns(?object $query): array
+    {
+        return ['id', 'owner_id'];
+    }
+
     protected function loadRelations(array &$results, array $rows, ?object $query): void
     {
         $this->batchBelongsTo($results, $rows, 'owner_id', 'owners');
@@ -116,6 +126,11 @@ final class DatabaseRelationFetcher extends DataFetcher
     protected function isBinaryRelationKey(string $column): bool
     {
         return $this->binary && in_array($column, ['id', 'owner_id'], true);
+    }
+
+    protected function relationColumns(?object $query): array
+    {
+        return [];
     }
 
     protected function loadRelations(array &$results, array $rows, ?object $query): void

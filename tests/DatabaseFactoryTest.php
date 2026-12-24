@@ -14,6 +14,7 @@ use Componenta\Cycle\Factory\ORMFactory;
 use Componenta\DI\ProxyFactory;
 use Cycle\Database\DatabaseInterface;
 use Cycle\Database\DatabaseProviderInterface;
+use Cycle\ORM\Collection\CollectionFactoryInterface;
 use Psr\Container\ContainerInterface;
 
 it('lazy factory supports alternative database implementations', function (): void {
@@ -42,11 +43,30 @@ it('rejects invalid database providers at both factory entry points', function (
         ->toThrow(InvalidContainerValueException::class, DatabaseProviderInterface::class);
 });
 
-it('reads ORM typecast handlers from the supplied config without a separate config service', function (): void {
+it('rejects invalid ORM typecasts from the supplied config before looking up services', function (mixed $handlers, string $message): void {
     $container = $this->createMock(ContainerInterface::class);
+    $container->expects($this->never())->method('has');
     $container->expects($this->never())->method('get');
-    $config = new Config([ConfigKey::ROOT => [ConfigKey::TYPECAST_HANDLERS => 'invalid']], new Environment([]));
+    $config = new Config([ConfigKey::ROOT => [ConfigKey::TYPECAST_HANDLERS => $handlers]], new Environment([]));
 
     expect(fn () => (new ORMFactory())(new ContainerValue($container, $config)))
-        ->toThrow(\InvalidArgumentException::class, 'Cycle typecast handlers must be a list of class names.');
-});
+        ->toThrow(\InvalidArgumentException::class, $message);
+})->with([
+    'explicit null' => [null, 'Cycle typecast handlers must be a list of class names.'],
+    'scalar' => ['invalid', 'Cycle typecast handlers must be a list of class names.'],
+    'non-list' => [['handler' => \stdClass::class], 'Cycle typecast handlers must be a list of class names.'],
+    'non-handler' => [[\stdClass::class], 'Invalid Cycle typecast handler class.'],
+]);
+
+it('checks the registered collection factory when no additional typecasts are configured', function (array $settings): void {
+    $container = $this->createMock(ContainerInterface::class);
+    $container->expects($this->once())->method('has')->with(CollectionFactoryInterface::class)->willReturn(true);
+    $container->expects($this->once())->method('get')->with(CollectionFactoryInterface::class)->willReturn(new \stdClass());
+    $config = new Config([ConfigKey::ROOT => $settings], new Environment([]));
+
+    expect(fn () => (new ORMFactory())(new ContainerValue($container, $config)))
+        ->toThrow(InvalidContainerValueException::class, CollectionFactoryInterface::class);
+})->with([
+    'absent' => [[]],
+    'empty' => [[ConfigKey::TYPECAST_HANDLERS => []]],
+]);

@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace Componenta\Cycle\Typecast;
 
-use Componenta\Identity\RfcUuidInterface;
+use Componenta\Cycle\Internal\Orm\BinaryUuid;
 use Componenta\Identity\Uuid;
 use Componenta\Identity\UuidFactoryInterface;
 use Componenta\Identity\UuidInterface;
-use Cycle\Database\Injection\Parameter;
 use Cycle\ORM\Parser\CastableInterface;
 use Cycle\ORM\Parser\UncastableInterface;
 
@@ -25,6 +24,15 @@ final class UuidTypecast implements CastableInterface, UncastableInterface
         private readonly bool $binaryLob = false,
     ) {}
 
+    /**
+     * @internal Fields assigned by Cycle after earlier handlers have claimed their rules.
+     * @return list<string>
+     */
+    public function fields(): array
+    {
+        return $this->rules;
+    }
+
     public function setRules(array $rules): array
     {
         foreach ($rules as $column => $rule) {
@@ -37,6 +45,10 @@ final class UuidTypecast implements CastableInterface, UncastableInterface
         return $rules;
     }
 
+    /**
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
     public function cast(array $data): array
     {
         foreach ($this->rules as $column) {
@@ -59,10 +71,11 @@ final class UuidTypecast implements CastableInterface, UncastableInterface
                     $data[$column] = $this->factory->fromBytes($value);
                 } elseif (strlen($value) === 34 && str_starts_with($value, '\\x')) {
                     $hex = substr($value, 2);
-                    if (!ctype_xdigit($hex)) {
+                    $bytes = ctype_xdigit($hex) ? hex2bin($hex) : false;
+                    if ($bytes === false) {
                         throw new \InvalidArgumentException('Invalid hexadecimal database UUID.');
                     }
-                    $data[$column] = $this->factory->fromBytes(hex2bin($hex));
+                    $data[$column] = $this->factory->fromBytes($bytes);
                 } else {
                     // Parse with the canonical parser, then use the injected
                     // factory just as for the other database representations.
@@ -74,18 +87,15 @@ final class UuidTypecast implements CastableInterface, UncastableInterface
         return $data;
     }
 
+    /**
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
     public function uncast(array $data): array
     {
         foreach ($this->rules as $column) {
             if (isset($data[$column]) && $data[$column] instanceof UuidInterface) {
-                // Store as binary for efficiency
-                $uuid = $data[$column];
-                $bytes = $uuid instanceof RfcUuidInterface
-                    ? $uuid->bytes
-                    : Uuid::fromString($uuid->toString())->bytes;
-                $data[$column] = $this->binaryLob
-                    ? new Parameter($bytes, \PDO::PARAM_LOB)
-                    : $bytes;
+                $data[$column] = BinaryUuid::value($data[$column], $this->binaryLob);
             }
         }
 

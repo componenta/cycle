@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-namespace Componenta\Cycle\Internal;
+namespace Componenta\Cycle\Internal\Relation;
 
+use Componenta\Cycle\Internal\Database\SelectCompiler;
 use Cycle\Database\Driver\DriverInterface;
 use Cycle\Database\Injection\Fragment;
 use Cycle\Database\Injection\Parameter;
-use Cycle\Database\Query\QueryParameters;
 use Cycle\Database\Query\SelectQuery;
 
 /**
@@ -19,7 +19,10 @@ use Cycle\Database\Query\SelectQuery;
  */
 final class ExactRelationLookup
 {
-    /** @param list<mixed> $ids @param array{int, int}|null $bounds */
+    /**
+     * @param list<scalar> $ids
+     * @param array{int, int}|null $bounds
+     */
     public static function integerKeys(array $ids, ?array $bounds, bool $canonicalStrings = false): bool
     {
         if ($bounds === null) {
@@ -59,21 +62,21 @@ final class ExactRelationLookup
      * key. Hex is injective for arbitrary binary data, including streams,
      * empty keys, NUL bytes and decimal-looking strings.
      *
-     * @param array<int, Parameter> $bindings
-     * @return array{string, array, array<int|string, int>}
+     * @param SelectQuery<array<string, mixed>> $base
      */
     public static function compile(
         SelectQuery $base,
-        array $plan,
-        array $bindings,
+        RelationJoinPlan $plan,
+        RelationKeys $batch,
         DriverInterface $driver,
         string $prefix,
         string $kind,
-    ): array {
-        $compiler = $driver->getQueryCompiler();
-        $column = $plan['alias'] . '.' . $plan['keyColumn'];
+    ): CompiledRelationQuery {
+        $compiler = SelectCompiler::forDriver($driver);
+        $column = $plan->alias . '.' . $plan->keyColumn;
         $quoted = $compiler->quoteIdentifier($column);
         $binary = $kind === 'mysql-binary' || $kind === 'pg-bytea';
+        $postgres = str_starts_with($kind, 'pg-');
         $group = match ($kind) {
             // ZEROFILL columns can be returned as padded strings. Canonicalize
             // only the technical grouping value, not the related projection.
@@ -82,39 +85,42 @@ final class ExactRelationLookup
             'pg-bytea' => "pg_catalog.encode($quoted, 'hex')",
             default => $quoted,
         };
+        if ($group === '') {
+            throw new \LogicException('Expected a non-empty lookup column.');
+        }
         $query = (clone $base)
-            ->from($plan['table'])
-            ->columns([new Fragment($group), ...$plan['columns']]);
+            ->from($plan->table)
+            ->columns([new Fragment($group), ...$plan->columns]);
         $ordinals = [];
         $values = [];
-        foreach ($bindings as $ordinal => $parameter) {
-            $id = $parameter->getValue();
-            $key = $binary ? bin2hex($id) : $id;
+        foreach ($batch->values as $ordinal => $id) {
+            if (!is_string($id) && !is_int($id)) {
+                throw new \LogicException('Expected an exact integer or string key.');
+            }
+            $key = $binary ? bin2hex((string) $id) : $id;
             $ordinals[$key] = $ordinal;
-            if (str_starts_with($kind, 'pg-')) {
+            if ($postgres) {
                 // The PostgreSQL array parser consumes one escaping layer
                 // before bytea sees its hex input. Values remain bound.
                 $values[] = $binary ? '"\\\\x' . $key . '"' : (string) $id;
             }
         }
 
-        if (str_starts_with($kind, 'pg-')) {
+        if ($postgres) {
             $type = match ($kind) {
                 'pg-int2' => 'int2',
                 'pg-int4' => 'int4',
                 'pg-int8' => 'int8',
                 'pg-bytea' => 'bytea',
+                default => throw new \LogicException('Invalid PostgreSQL key type.'),
             };
             $query->where(new Fragment(
                 "$quoted = ANY(CAST(? AS pg_catalog.$type" . '[]))',
                 new Parameter('{' . implode(',', $values) . '}'),
             ));
         } else {
-            $query->where($column, 'IN', new Parameter(array_values($bindings)));
+            $query->where($column, 'IN', $batch->parameter());
         }
-        $parameters = new QueryParameters();
-        $sql = $compiler->compile($parameters, $prefix, $query);
-
-        return [$sql, $parameters->getParameters(), $ordinals];
+        return CompiledRelationQuery::compile($query, $compiler, $prefix, $ordinals);
     }
 }

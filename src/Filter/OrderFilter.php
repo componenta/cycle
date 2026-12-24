@@ -14,24 +14,28 @@ use Cycle\Database\Query\SelectQuery;
  */
 final readonly class OrderFilter implements FilterInterface
 {
-    /**
-     * @param array<non-empty-string, Direction> $orderBy
-     */
+    /** @var array<string, Direction> */
+    private array $orderBy;
+
+    /** @param array<array-key, mixed> $orderBy */
     public function __construct(
-        private array $orderBy,
+        array $orderBy,
     ) {
-        foreach ($this->orderBy as $column => $direction) {
+        $validated = [];
+        foreach ($orderBy as $column => $direction) {
             if (!is_string($column) || !$direction instanceof Direction) {
                 throw new \InvalidArgumentException('Ordering requires column names and Direction values.');
             }
             SqlIdentifier::assertColumn($column);
+            $validated[$column] = $direction;
         }
+        $this->orderBy = $validated;
     }
 
     public function apply(SelectQuery $query): SelectQuery
     {
         foreach ($this->orderBy as $column => $direction) {
-            $query = $query->orderBy($column, $direction->value);
+            $query = $query->orderBy(SqlIdentifier::column($query, $column), $direction->value);
         }
 
         return $query;

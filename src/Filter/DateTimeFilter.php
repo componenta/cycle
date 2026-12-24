@@ -6,6 +6,7 @@ namespace Componenta\Cycle\Filter;
 
 use Componenta\Cycle\FilterInterface;
 use Componenta\Cycle\Internal\CalendarExpression;
+use Componenta\Cycle\Internal\FilterPredicate;
 use Componenta\Cycle\Internal\SqlIdentifier;
 use Cycle\Database\Query\SelectQuery;
 
@@ -24,6 +25,7 @@ final readonly class DateTimeFilter implements FilterInterface
 
     public function apply(SelectQuery $query): SelectQuery
     {
+        FilterPredicate::groupAlternatives($query);
         return $query->where(
             CalendarExpression::forQuery($query, $this->column, $this->sqlFunction),
             '=',

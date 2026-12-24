@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Componenta\Cycle\Filter;
 
 use Componenta\Cycle\FilterInterface;
+use Componenta\Cycle\Internal\DatabaseTimestamp;
+use Componenta\Cycle\Internal\FilterPredicate;
 use Componenta\Cycle\Internal\SqlIdentifier;
 use Cycle\Database\Query\SelectQuery;
 
@@ -20,7 +22,7 @@ final readonly class DateRangeFilter implements FilterInterface
         private string $column,
         private ?\DateTimeInterface $from = null,
         private ?\DateTimeInterface $to = null,
-        private string $format = 'Y-m-d H:i:s',
+        private ?string $format = null,
     ) {
         SqlIdentifier::assertColumn($this->column);
 
@@ -31,12 +33,22 @@ final readonly class DateRangeFilter implements FilterInterface
 
     public function apply(SelectQuery $query): SelectQuery
     {
+        FilterPredicate::groupAlternatives($query);
+        $column = SqlIdentifier::column($query, $this->column);
         if ($this->from !== null) {
-            $query = $query->where($this->column, '>=', $this->from->format($this->format));
+            $lower = $this->format === null
+                ? DatabaseTimestamp::format($this->from)
+                : $this->from->format($this->format);
+            $query->where($column, '>=', $lower);
         }
 
         if ($this->to !== null) {
-            $query = $query->where($this->column, '<=', $this->to->format($this->format));
+            // SQLite compares ISO strings lexically. At an exact second both
+            // the short value and its .000000 spelling must be included.
+            $upper = $this->format === null
+                ? DatabaseTimestamp::format($this->to, $query->getDriver()?->getType() === 'SQLite')
+                : $this->to->format($this->format);
+            $query->where($column, '<=', $upper);
         }
 
         return $query;

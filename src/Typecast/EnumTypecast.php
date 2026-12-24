@@ -20,7 +20,7 @@ final class EnumTypecast implements CastableInterface, UncastableInterface
         foreach ($rules as $column => $rule) {
             if (is_string($rule) && enum_exists($rule) && is_subclass_of($rule, \BackedEnum::class)) {
                 $this->rules[$column] = $rule;
-                if ((new \ReflectionEnum($rule))->getBackingType()->getName() === 'int') {
+                if ((new \ReflectionEnum($rule))->getBackingType()?->getName() === 'int') {
                     $this->integerBacked[$column] = true;
                 } else {
                     unset($this->integerBacked[$column]);
@@ -32,6 +32,10 @@ final class EnumTypecast implements CastableInterface, UncastableInterface
         return $rules;
     }
 
+    /**
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
     public function cast(array $data): array
     {
         foreach ($this->rules as $column => $enumClass) {
@@ -54,12 +58,19 @@ final class EnumTypecast implements CastableInterface, UncastableInterface
                 $value = $integer;
             }
 
+            if (!is_int($value) && !is_string($value)) {
+                throw new \TypeError('A backed enum requires an integer or string database value.');
+            }
             $data[$column] = $enumClass::from($value);
         }
 
         return $data;
     }
 
+    /**
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
     public function uncast(array $data): array
     {
         foreach ($this->rules as $column => $enumClass) {

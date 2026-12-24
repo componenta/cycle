@@ -24,6 +24,7 @@ class LazyGhostMapper extends DatabaseMapper
     /** @var class-string */
     protected string $entity;
 
+    /** @var array<array-key, class-string> */
     protected array $children = [];
 
     protected LazyGhostEntityFactory $entityFactory;
@@ -36,21 +37,37 @@ class LazyGhostMapper extends DatabaseMapper
         parent::__construct($orm, $role);
 
         $this->schema = $orm->getSchema();
-        $this->entity = $this->schema->define($role, SchemaInterface::ENTITY);
-        $this->children = $this->schema->define($role, SchemaInterface::CHILDREN) ?? [];
-        $this->discriminator = $this->schema->define($role, SchemaInterface::DISCRIMINATOR)
-            ?? $this->discriminator;
+        $entity = $this->schema->define($role, SchemaInterface::ENTITY);
+        $children = $this->schema->define($role, SchemaInterface::CHILDREN) ?? [];
+        $discriminator = $this->schema->define($role, SchemaInterface::DISCRIMINATOR) ?? $this->discriminator;
+        if (!is_string($entity) || !class_exists($entity) || !is_array($children) || !is_string($discriminator)) {
+            throw new \InvalidArgumentException("Invalid entity schema for role '$role'.");
+        }
+        $this->entity = $entity;
+        foreach ($children as $alias => $class) {
+            if (!is_string($class) || !class_exists($class)) {
+                throw new \InvalidArgumentException("Invalid child entity for role '$role'.");
+            }
+            $this->children[$alias] = $class;
+        }
+        $this->discriminator = $discriminator;
 
         $this->entityFactory = $entityFactory;
     }
 
+    /** @param array<string, mixed> $data */
     public function init(array $data, ?string $role = null): object
     {
         $class = $this->resolveClass($data, $role);
 
+        if (!class_exists($class)) {
+            throw new \InvalidArgumentException("Unknown entity class '$class'.");
+        }
+
         return $this->entityFactory->create($this->relationMap, $class);
     }
 
+    /** @param array<string, mixed> $data */
     public function hydrate(object $entity, array $data): object
     {
         $this->entityFactory->upgrade($this->relationMap, $entity, $data);
@@ -58,11 +75,13 @@ class LazyGhostMapper extends DatabaseMapper
         return $entity;
     }
 
+    /** @return array<string, mixed> */
     public function extract(object $entity): array
     {
         return $this->entityFactory->extractAll($this->relationMap, $entity);
     }
 
+    /** @return array<string, mixed> */
     public function fetchFields(object $entity): array
     {
         $values = \array_intersect_key(
@@ -70,9 +89,15 @@ class LazyGhostMapper extends DatabaseMapper
             $this->columns + $this->parentColumns,
         );
 
-        return $values + $this->getDiscriminatorValues($entity);
+        $discriminator = $this->getDiscriminatorValues($entity);
+        if (isset($discriminator[$this->discriminator])) {
+            $values += [$this->discriminator => $discriminator[$this->discriminator]];
+        }
+
+        return $values;
     }
 
+    /** @return array<string, mixed> */
     public function fetchRelations(object $entity): array
     {
         return $this->entityFactory->extractRelations($this->relationMap, $entity);

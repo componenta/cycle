@@ -5,13 +5,23 @@ use Componenta\Config\ConfigFactory;
 use Componenta\Config\Environment;
 use Componenta\Cycle\ConfigKey;
 use Componenta\Cycle\ConfigProvider;
+use Componenta\Cycle\Scope\ActiveScope;
+use Componenta\Cycle\Scope\NotDeletedScope;
+use Componenta\Cycle\Tests\Support\DatabaseFixture;
+use Componenta\Cycle\Typecast\UuidTypecast;
 use Componenta\DI\ContainerFactory;
+use Componenta\Identity\Uuid;
+use Componenta\Identity\UuidInterface;
 use Cycle\Database\DatabaseManager;
 use Cycle\Migrations\Config\MigrationConfig;
-use Cycle\ORM\SchemaInterface;
-use Cycle\ORM\Parser\CastableInterface;
 use Cycle\ORM\ORMInterface;
+use Cycle\ORM\Parser\CastableInterface;
+use Cycle\ORM\Schema;
+use Cycle\ORM\SchemaInterface;
+use Cycle\ORM\Select;
 use PHPUnit\Framework\Assert;
+
+require_once __DIR__ . '/Support/DatabaseFixture.php';
 
 function configIntegrationContainer(array $additionalConfig = [], array $environment = []): \Componenta\Config\ContainerValue
 {
@@ -33,6 +43,13 @@ it('creates schema and migration settings from runtime config', function (): voi
     $container = configIntegrationContainer();
     expect(iterator_to_array($container->service(SchemaInterface::class)->getRoles()))->toBe([]);
     expect($container->service(MigrationConfig::class)->getNamespace())->toBe('ExampleMigrations');
+});
+
+it('preserves vendor migration directories through the configured repository', function (): void {
+    $directories = [__DIR__ . '/vendor-one', __DIR__ . '/vendor-two'];
+    $container = configIntegrationContainer([ConfigKey::MIGRATIONS => ['vendorDirectories' => $directories]]);
+    $migrator = $container->service(\Cycle\Migrations\Migrator::class);
+    expect($migrator->getConfig()->getVendorDirectories())->toBe($directories);
 });
 
 it('creates default typecasts without application classes', function (): void {
@@ -108,14 +125,7 @@ it('postgres uuid typecast round trips binary data with zero bytes', function ()
     if (getenv('CYCLE_TEST_DB_DRIVER') !== 'postgres') {
         Assert::markTestSkipped('This test requires a configured PostgreSQL database.');
     }
-    $env = ['DB_DRIVER' => 'postgres'];
-    foreach (['NAME', 'HOST', 'PORT', 'USER', 'PASSWORD', 'SCHEMA'] as $key) {
-        $value = getenv('CYCLE_TEST_DB_' . $key);
-        if ($value !== false) {
-            $env['DB_' . $key] = $value;
-        }
-    }
-    $container = configIntegrationContainer(environment: $env);
+    $container = configIntegrationContainer(environment: DatabaseFixture::settings());
     $database = $container->service(DatabaseManager::class)->database();
     $factory = $container->service(ORMInterface::class)->getFactory();
     $schema = new \Cycle\ORM\Schema([
@@ -243,17 +253,10 @@ it('uses a MySQL connection that round trips full UTF-8 text through the default
     if (getenv('CYCLE_TEST_DB_DRIVER') !== 'mysql') {
         Assert::markTestSkipped('MySQL connection encoding integration.');
     }
-    $env = ['DB_DRIVER' => 'mysql'];
-    foreach (['NAME', 'HOST', 'PORT', 'USER', 'PASSWORD'] as $key) {
-        $value = getenv('CYCLE_TEST_DB_' . $key);
-        if ($value !== false) {
-            $env['DB_' . $key] = $value;
-        }
-    }
-    $database = configIntegrationContainer(environment: $env)->service(DatabaseManager::class)->database();
+    $database = configIntegrationContainer(environment: DatabaseFixture::settings())->service(DatabaseManager::class)->database();
     $value = 'Русский текст, café, 😀, 𐐀';
+    $database->execute('CREATE TABLE cycle_test_connection_utf8 (value VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)');
     try {
-        $database->execute('CREATE TABLE cycle_test_connection_utf8 (value VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)');
         $database->execute('INSERT INTO cycle_test_connection_utf8 (value) VALUES (?)', [new \Cycle\Database\Injection\Parameter($value)]);
         $statement = $database->query('SELECT value FROM cycle_test_connection_utf8');
         try {
@@ -295,3 +298,117 @@ it('uses a MySQL connection that round trips full UTF-8 text through the default
         $database->execute('DROP TABLE IF EXISTS cycle_test_connection_utf8');
     }
 });
+
+it('leaves UUID storage to an application typecast in repository queries', function (): void {
+    $schema = ['custom_uuid' => uuidRecordRole(CustomUuidRecord::class)];
+    $composition = (new ConfigFactory())->create(
+        new Environment(['DB_DRIVER' => 'sqlite', 'DB_NAME' => ':memory:']),
+        new ConfigProvider(),
+        new ApplicationTypecastConfigProvider(),
+        static fn (): array => [ConfigKey::ROOT => [ConfigKey::SCHEMA => $schema]],
+    );
+    $container = (new ContainerFactory())->create($composition->config, $composition->dependencies);
+    $db = $container->service(DatabaseManager::class)->database();
+    $db->execute('CREATE TABLE custom_uuids (id TEXT PRIMARY KEY)');
+    $repository = $container->service(ORMInterface::class)->getRepository(CustomUuidRecord::class);
+    foreach (['018f00ff-0080-7000-80ff-000000000001', 'plain-text-value'] as $key) {
+        $db->execute('INSERT INTO custom_uuids VALUES (?)', [$key]);
+        expect($repository->findByPK($key)?->id)->toBe('custom:' . $key);
+    }
+});
+
+function uuidRecordRole(string $entity): array
+{
+    return [
+        SchemaInterface::ENTITY => $entity,
+        SchemaInterface::DATABASE => 'default',
+        SchemaInterface::TABLE => 'custom_uuids',
+        SchemaInterface::PRIMARY_KEY => 'id',
+        SchemaInterface::COLUMNS => ['id' => 'id'],
+        SchemaInterface::TYPECAST => ['id' => 'uuid'],
+        SchemaInterface::RELATIONS => [],
+    ];
+}
+
+it('respects the handler that accepted the UUID rule for text lookups', function (string $mode): void {
+    $container = configIntegrationContainer();
+    $db = $container->service(DatabaseManager::class)->database();
+    $db->execute('CREATE TABLE custom_uuids (id TEXT PRIMARY KEY)');
+    $key = '018f00ff-0080-7000-80ff-000000000001';
+    $db->execute('INSERT INTO custom_uuids VALUES (?)', [$key]);
+    $orm = $container->service(ORMInterface::class);
+    $factory = $orm->getFactory();
+    $role = uuidRecordRole(CustomUuidRecord::class);
+    if ($mode === 'defaults') {
+        $factory = $factory->withDefaultSchemaClasses([
+            SchemaInterface::TYPECAST_HANDLER => [ApplicationUuidHandler::class],
+        ]);
+    } else {
+        $role[SchemaInterface::TYPECAST_HANDLER] = [
+            $mode === 'instance' ? new ApplicationUuidHandler() : ApplicationUuidHandler::class,
+            UuidTypecast::class,
+        ];
+    }
+    $view = $orm->with(factory: $factory, schema: new Schema(['record' => $role]));
+    expect($view->getRepository('record')->findByPK($key)?->id)->toBe('custom:' . $key);
+})->with(['chain', 'defaults', 'instance']);
+
+it('isolates the UUID representation of two roles on the same table', function (string $first): void {
+    $container = configIntegrationContainer();
+    $db = $container->service(DatabaseManager::class)->database();
+    $db->execute('CREATE TABLE custom_uuids (id BLOB PRIMARY KEY)');
+    $db->execute("INSERT INTO custom_uuids VALUES (X'018f00ff0080700080ff000000000001')");
+    $id = Uuid::fromString('018f00ff-0080-7000-80ff-000000000001');
+    $orm = $container->service(ORMInterface::class)->with(schema: new Schema([
+        'raw' => uuidRecordRole(CustomUuidRecord::class) + [
+            SchemaInterface::TYPECAST_HANDLER => ApplicationUuidHandler::class,
+        ],
+        'binary' => uuidRecordRole(BinaryUuidRecord::class),
+    ]));
+    $orm->getSource($first);
+    $binary = $orm->getRepository('binary')->findByPK($id);
+    expect($binary?->id->bytes)->toBe($id->bytes)
+        ->and((new Select($orm, 'raw'))->fetchOne()?->id)->toBe('custom:' . $id->bytes);
+})->with(['raw', 'binary']);
+
+final class BinaryUuidRecord
+{
+    public UuidInterface $id;
+}
+
+final class CustomUuidRecord
+{
+    public string $id;
+}
+
+it('applies active and deletion scopes to physical columns and mapped properties', function (): void {
+    $container = configIntegrationContainer([ConfigKey::SCHEMA => [
+        'state' => [
+            SchemaInterface::ENTITY => ScopedRecord::class,
+            SchemaInterface::TABLE => 'sample_states',
+            SchemaInterface::PRIMARY_KEY => 'id',
+            SchemaInterface::COLUMNS => ['id' => 'id', 'isActive' => 'is_active', 'deletedAt' => 'deleted_at'],
+            SchemaInterface::RELATIONS => [],
+        ],
+    ]]);
+    $db = $container->service(DatabaseManager::class)->database();
+    $db->execute('CREATE TABLE sample_states (id INTEGER PRIMARY KEY, is_active INTEGER, deleted_at TEXT)');
+    $db->execute("INSERT INTO sample_states VALUES (1, 1, NULL), (2, 0, NULL), (3, 1, '2026-03-20')");
+
+    $orm = $container->service(ORMInterface::class);
+    $ids = static fn ($scope) => array_column(
+        (new Select($orm->with(), 'state'))->scope($scope)->orderBy('id')->fetchAll(),
+        'id',
+    );
+    expect($ids(new ActiveScope()))->toBe([1, 3])
+        ->and($ids(new ActiveScope('isActive', 0)))->toBe([2])
+        ->and($ids(new NotDeletedScope()))->toBe([1, 2])
+        ->and($ids(new NotDeletedScope('deletedAt')))->toBe([1, 2]);
+});
+
+final class ScopedRecord
+{
+    public int $id;
+    public int $isActive;
+    public ?string $deletedAt;
+}

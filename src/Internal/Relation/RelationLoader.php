@@ -2,15 +2,18 @@
 
 declare(strict_types=1);
 
-namespace Componenta\Cycle\Internal;
+namespace Componenta\Cycle\Internal\Relation;
 
+use ArrayAccess;
 use Closure;
+use Componenta\Cycle\Internal\ResultReader;
 use Cycle\Database\DatabaseInterface;
 use Cycle\Database\Driver\DriverInterface;
 use Cycle\Database\Exception\StatementException;
 use Cycle\Database\Query\SelectQuery;
 use InvalidArgumentException;
 use PDO;
+use stdClass;
 
 /**
  * Loads related rows in bounded queries and attaches them to projections.
@@ -26,6 +29,12 @@ final readonly class RelationLoader
         $this->planner = new RelationQueryPlanner($db);
     }
 
+    /**
+     * @param list<array<string, mixed>|object> $results
+     * @param list<array<string, mixed>> $rows
+     * @param array<array-key, mixed> $columns
+     * @param (Closure(array<string, mixed>): mixed)|null $transform
+     */
     public function belongsTo(
         array &$results,
         array $rows,
@@ -41,32 +50,41 @@ final readonly class RelationLoader
             return;
         }
 
-        [$ids, $ordinals, $binary, $references] = self::lookupKeys($rows, $foreignKey, $binaryKey);
+        $lookup = RelationIndex::fromRows($rows, $foreignKey, $binaryKey, trackShared: $transform !== null);
         $columns = self::includeKey($columns, $tableKey);
         $groups = $this->match(
             $this->db->select($columns)->from($table),
             $tableKey,
-            $ids,
-            $binary,
-            RelationQueryPlanner::joinPlan($table, $columns, $tableKey),
+            $lookup,
+            RelationJoinPlan::forTable($table, $columns, $tableKey),
         );
 
         foreach ($results as $index => &$result) {
-            $ordinal = $ordinals[$index] ?? null;
+            $ordinal = $lookup->ordinals[$index] ?? null;
             $matches = $ordinal === null ? [] : ($groups[$ordinal] ?? []);
             // A belongs-to key identifies at most one row; preserve the
             // historical last-row behavior if the target is not unique.
             $related = $matches === [] ? null : $matches[array_key_last($matches)];
             if ($related !== null && $transform !== null) {
-                if ($references[$ordinal] > 1) {
+                if (isset($lookup->shared[$ordinal])) {
                     $related = self::copyStreams($related);
                 }
                 $related = $transform($related);
             }
-            $result[$key] = $related;
+            if (is_array($result)) {
+                $result[$key] = $related;
+            } else {
+                self::attachToObject($result, $key, $related);
+            }
         }
     }
 
+    /**
+     * @param list<array<string, mixed>|object> $results
+     * @param list<array<string, mixed>> $rows
+     * @param array<array-key, mixed> $columns
+     * @param (Closure(array<string, mixed>): mixed)|null $transform
+     */
     public function hasMany(
         array &$results,
         array $rows,
@@ -82,19 +100,24 @@ final readonly class RelationLoader
             return;
         }
 
-        [$ids, $ordinals, $binary] = self::lookupKeys($rows, $localKey, $binaryKey);
+        $lookup = RelationIndex::fromRows($rows, $localKey, $binaryKey);
         $columns = self::includeKey($columns, $foreignKey);
         $groups = $this->match(
             $this->db->select($columns)->from($table),
             $foreignKey,
-            $ids,
-            $binary,
-            RelationQueryPlanner::joinPlan($table, $columns, $foreignKey),
+            $lookup,
+            RelationJoinPlan::forTable($table, $columns, $foreignKey),
             $transform,
         );
-        self::attachMany($results, $resultKey, $ordinals, $groups);
+        self::attachMany($results, $resultKey, $lookup->ordinals, $groups);
     }
 
+    /**
+     * @param list<array<string, mixed>|object> $results
+     * @param list<array<string, mixed>> $rows
+     * @param array<array-key, mixed> $columns
+     * @param (Closure(array<string, mixed>): mixed)|null $transform
+     */
     public function belongsToMany(
         array &$results,
         array $rows,
@@ -113,97 +136,50 @@ final readonly class RelationLoader
             return;
         }
 
-        [$ids, $ordinals, $binary] = self::lookupKeys($rows, $localKey, $binaryKey);
-        $projection = $columns === ['*'] ? ['r.*'] : array_map(static fn(string $c) => "r.$c", $columns);
+        $lookup = RelationIndex::fromRows($rows, $localKey, $binaryKey);
+        $projection = [];
+        foreach ($columns as $key => $field) {
+            if (!is_string($field)) {
+                throw new InvalidArgumentException('Many-to-many columns must be names.');
+            }
+            $projection[$key] = 'r.' . $field;
+        }
         $base = $this->db->select($projection)
             ->from("$relatedTable AS r")
             ->innerJoin($pivotTable, 'p')
             ->on("p.$pivotForeignKey", "r.$relatedKey");
 
-        $plan = RelationQueryPlanner::joinPlan(
+        $plan = RelationJoinPlan::forTable(
             $relatedTable, $columns, $pivotLocalKey, 'p', $pivotTable, $pivotForeignKey, $relatedKey,
         );
-        $groups = $this->match($base, "p.$pivotLocalKey", $ids, $binary, $plan, $transform);
-        self::attachMany($results, $resultKey, $ordinals, $groups);
-    }
-
-    /**
-     * Resolve each distinct PHP input to a stable ordinal. Never infer SQL
-     * equality from a PHP array key (collations, affinity and type coercion
-     * differ). Preserve nulls, exact bytes and the type of every parameter.
-     *
-     * @return array{list<mixed>, array<array-key, int>, bool, array<int, int>}
-     */
-    private static function lookupKeys(array $rows, string $column, bool $binary): array
-    {
-        $ids = [];
-        $ordinals = [];
-        $references = [];
-        $seen = [];
-
-        foreach ($rows as $index => $row) {
-            $id = $row[$column] ?? null;
-            if ($id === null) {
-                continue;
-            }
-            if (is_resource($id)) {
-                $id = self::streamKey($id);
-                $binary = true;
-            } elseif (gettype($id) === 'resource (closed)') {
-                throw new InvalidArgumentException('A relation key stream was closed during row transformation.');
-            }
-            if (!is_scalar($id)) {
-                throw new InvalidArgumentException('A relation key must be a scalar or a seekable stream.');
-            }
-
-            // Serialization of a float depends on serialize_precision and
-            // may collapse distinct database parameters into one ordinal.
-            $identity = match (true) {
-                is_int($id) => $id,
-                is_string($id) => 's:' . $id,
-                is_float($id) => 'f:' . pack('E', $id),
-                default => $id ? 'b:1' : 'b:0',
-            };
-            if (!isset($seen[$identity])) {
-                $seen[$identity] = count($ids);
-                $ids[] = $id;
-            }
-            $ordinal = $seen[$identity];
-            $ordinals[$index] = $ordinal;
-            $references[$ordinal] = ($references[$ordinal] ?? 0) + 1;
-        }
-
-        if ($binary) {
-            foreach ($ids as $id) {
-                if (!is_string($id)) {
-                    throw new InvalidArgumentException('A binary relation key must be a string or a seekable stream.');
-                }
-            }
-        }
-
-        return [$ids, $ordinals, $binary, $references];
+        $groups = $this->match($base, "p.$pivotLocalKey", $lookup, $plan, $transform);
+        self::attachMany($results, $resultKey, $lookup->ordinals, $groups);
     }
 
     /**
      * Group rows by the requested key ordinal. PDO consumes the first
      * projected column, so it cannot collide with a related field name.
+     *
+     * @param SelectQuery<array<string, mixed>> $base
+     * @param (Closure(array<string, mixed>): mixed)|null $transform
+     * @return ($transform is null ? array<array-key, list<array<string, mixed>>> : array<array-key, list<mixed>>)
      */
     private function match(
         SelectQuery $base,
         string $column,
-        array $ids,
-        bool $binary,
-        ?array $plan,
+        RelationIndex $lookup,
+        ?RelationJoinPlan $plan,
         ?Closure $transform = null,
     ): array {
-        if ($ids === []) {
+        if ($lookup->ids === []) {
             return [];
         }
         $driver = $base->getDriver() ?? throw new \LogicException('A relation query must have a database driver.');
         $groups = [];
         $individual = false;
-        foreach ($this->planner->queries($base, $column, $ids, $binary, $plan) as $batch) {
-            self::readGroups($driver, $batch, $groups, $transform, $individual);
+        $inKeyOrder = $transform !== null && ($plan->projectionBindings ?? []) !== [];
+        foreach ($this->planner->queries($base, $column, $lookup->ids, $lookup->binary, $plan) as $batch) {
+            self::readGroups($driver, $batch, $groups, $transform, $individual, $inKeyOrder);
         }
         return $groups;
     }
@@ -212,22 +188,39 @@ final readonly class RelationLoader
      * Keep raw rows scoped to one batch. In particular, a transformed
      * batch must not remain alive while the next statement is being read.
      *
-     * @param array{0: string, 1: array, 2: ?array, 3?: list<array{string, array}>} $batch
+     * @param array<array-key, list<mixed>> $groups
+     * @param (Closure(array<string, mixed>): mixed)|null $transform
      */
     private static function readGroups(
         DriverInterface $driver,
-        array $batch,
+        CompiledRelationQuery $batch,
         array &$groups,
         ?Closure $transform,
         bool &$individual,
+        bool $inKeyOrder,
     ): void {
         $matches = self::readBatch($driver, $batch, $individual);
-        $ordinals = $batch[2];
-        foreach ($matches as $ordinal => $rows) {
-            if ($ordinals !== null) {
-                $ordinal = $ordinals[$ordinal] ?? throw new \UnexpectedValueException('An exact relation lookup returned an unrequested key.');
+        $ordinals = $batch->ordinals;
+        if ($ordinals !== null) {
+            $indexed = [];
+            foreach ($matches as $key => $rows) {
+                $ordinal = $ordinals[$key] ?? throw new \UnexpectedValueException('An exact relation lookup returned an unrequested key.');
+                $indexed[$ordinal] = $rows;
             }
-            $groups[$ordinal] = $transform === null ? $rows : array_map($transform, $rows);
+            $matches = $indexed;
+        }
+        if ($transform === null) {
+            // Each batch owns a disjoint range of absolute lookup ordinals.
+            $groups += $matches;
+            return;
+        }
+        if ($inKeyOrder) {
+            // A joined projection must visit keys in the same order as the
+            // independent SELECT arms, regardless of the database scan order.
+            ksort($matches, SORT_NUMERIC);
+        }
+        foreach ($matches as $ordinal => $rows) {
+            $groups[$ordinal] = array_map($transform, $rows);
         }
     }
 
@@ -237,20 +230,19 @@ final readonly class RelationLoader
      * multiple independent SELECT arms. Keep this decision execution-local.
      * No application callback runs until all rows in the batch are read.
      *
-     * @param array{0: string, 1: array, 2: ?array, 3?: list<array{string, array}>} $batch
+     * @return array<array-key, list<array<string, mixed>>>
      */
-    private static function readBatch(DriverInterface $driver, array $batch, bool &$individual): array
+    private static function readBatch(DriverInterface $driver, CompiledRelationQuery $batch, bool &$individual): array
     {
-        [$sql, $bindings] = $batch;
-        $arms = $batch[3] ?? [];
+        $arms = $batch->individual;
         if (!$individual || count($arms) < 2) {
             try {
-                return self::fetchGroups($driver, $sql, $bindings);
+                return self::fetchGroups($driver, $batch);
             } catch (StatementException $exception) {
                 $cause = $exception->getPrevious();
                 if (count($arms) < 2 || $driver->getType() !== 'MySQL'
                     || !$cause instanceof \PDOException
-                    || (int) ($cause->errorInfo[1] ?? 0) !== 1137) {
+                    || !in_array($cause->errorInfo[1] ?? null, [1137, '1137'], true)) {
                     throw $exception;
                 }
                 $individual = true;
@@ -258,8 +250,8 @@ final readonly class RelationLoader
         }
 
         $matches = [];
-        foreach ($arms as [$armSql, $armBindings]) {
-            foreach (self::fetchGroups($driver, $armSql, $armBindings) as $ordinal => $rows) {
+        foreach ($arms as $arm) {
+            foreach (self::fetchGroups($driver, $arm) as $ordinal => $rows) {
                 $matches[$ordinal] = $rows;
             }
         }
@@ -267,17 +259,46 @@ final readonly class RelationLoader
         return $matches;
     }
 
-    /** Close every cursor before invoking application transforms. */
-    private static function fetchGroups(DriverInterface $driver, string $sql, array $bindings): array
+    /**
+     * Close every cursor before invoking application transforms.
+     * @return array<array-key, list<array<string, mixed>>>
+     */
+    private static function fetchGroups(DriverInterface $driver, CompiledRelationQuery $batch): array
     {
-        $statement = $driver->query($sql, $bindings);
+        if ($batch->sql === '') {
+            throw new \LogicException('Empty relation query.');
+        }
+        $statement = $driver->query($batch->sql, $batch->bindings);
         try {
-            return $statement->fetchAll(PDO::FETCH_GROUP | PDO::FETCH_ASSOC);
+            $groups = $statement->fetchAll(PDO::FETCH_GROUP | PDO::FETCH_ASSOC);
+            self::checkGroups($groups);
+
+            return $groups;
         } finally {
             $statement->close();
         }
     }
 
+    /**
+     * @param array<array-key, mixed> $groups
+     * @phpstan-assert array<array-key, list<array<string, mixed>>> $groups
+     */
+    private static function checkGroups(array $groups): void
+    {
+        foreach ($groups as $rows) {
+            if (!is_array($rows) || !array_is_list($rows)) {
+                throw new \UnexpectedValueException('Expected grouped relation rows.');
+            }
+            foreach ($rows as $row) {
+                ResultReader::checkRow($row);
+            }
+        }
+    }
+
+    /**
+     * @param array<array-key, mixed> $columns
+     * @return array<array-key, mixed>
+     */
     private static function includeKey(array $columns, string $key): array
     {
         if ($columns !== ['*'] && !in_array($key, $columns, true)) {
@@ -286,6 +307,11 @@ final readonly class RelationLoader
         return $columns;
     }
 
+    /**
+     * @param list<array<string, mixed>|object> $results
+     * @param array<int, int> $ordinals
+     * @param array<array-key, list<mixed>> $groups
+     */
     private static function attachMany(
         array &$results,
         string $key,
@@ -294,11 +320,31 @@ final readonly class RelationLoader
     ): void {
         foreach ($results as $index => &$result) {
             $ordinal = $ordinals[$index] ?? null;
-            $result[$key] = $ordinal === null ? [] : ($groups[$ordinal] ?? []);
+            $related = $ordinal === null ? [] : ($groups[$ordinal] ?? []);
+            if (is_array($result)) {
+                $result[$key] = $related;
+            } else {
+                self::attachToObject($result, $key, $related);
+            }
         }
     }
 
-    /** @param array<string, mixed> $row */
+    private static function attachToObject(object $result, string $key, mixed $value): void
+    {
+        if ($result instanceof ArrayAccess) {
+            $result[$key] = $value;
+            return;
+        }
+        if (!$result instanceof stdClass && !property_exists($result, $key)) {
+            throw new InvalidArgumentException(sprintf('Declare a writable relation property %s::$%s.', $result::class, $key));
+        }
+        $result->{$key} = $value;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
     private static function copyStreams(array $row): array
     {
         foreach ($row as $column => $value) {
@@ -338,35 +384,4 @@ final readonly class RelationLoader
 
         return $row;
     }
-
-    /**
-     * Read the complete stream, even after the row mapper consumed it.
-     * Restore the cursor so the related-row transform sees the original value.
-     *
-     * @param resource $stream
-     */
-    private static function streamKey($stream): string
-    {
-        if (get_resource_type($stream) !== 'stream' || !stream_get_meta_data($stream)['seekable']) {
-            throw new InvalidArgumentException('A binary relation key must be a seekable stream.');
-        }
-
-        $position = ftell($stream);
-        if ($position === false) {
-            throw new InvalidArgumentException('Unable to determine the binary relation key stream position.');
-        }
-
-        try {
-            $bytes = stream_get_contents($stream, -1, 0);
-            if ($bytes === false) {
-                throw new InvalidArgumentException('Unable to read the binary relation key.');
-            }
-            return $bytes;
-        } finally {
-            if (fseek($stream, $position) !== 0) {
-                throw new InvalidArgumentException('Unable to restore the binary relation key stream position.');
-            }
-        }
-    }
-
 }

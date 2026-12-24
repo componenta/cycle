@@ -4,38 +4,19 @@ declare(strict_types=1);
 
 namespace Componenta\Cycle\Tests;
 
-use Componenta\Config\ConfigFactory;
-use Componenta\Config\Environment;
-use Componenta\Cycle\ConfigProvider;
 use Componenta\Cycle\Filter\LikeMode;
 use Componenta\Cycle\Filter\SearchFilter;
-use Componenta\DI\ContainerFactory;
-use Cycle\Database\DatabaseInterface;
-use Cycle\Database\DatabaseManager;
+use Componenta\Cycle\Tests\Support\DatabaseFixture;
 use Cycle\Database\Injection\Fragment;
 
-function searchFilterDatabase(bool $useEnvironment = true): DatabaseInterface
-{
-    $settings = ['DB_DRIVER' => 'sqlite', 'DB_NAME' => ':memory:'];
-    if ($useEnvironment) {
-        foreach (['DRIVER', 'NAME', 'HOST', 'PORT', 'USER', 'PASSWORD', 'SCHEMA', 'TRUST_SERVER_CERTIFICATE'] as $key) {
-            $value = getenv('CYCLE_TEST_DB_' . $key);
-            if ($value !== false) {
-                $settings['DB_' . $key] = $value;
-            }
-        }
-    }
-    $composition = (new ConfigFactory())->create(new Environment($settings), new ConfigProvider());
-    return (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->service(DatabaseManager::class)->database();
-}
+require_once __DIR__ . '/Support/DatabaseFixture.php';
 
 it('preserves grouped search conditions and bound patterns on supported databases', function (
     string $value,
     LikeMode $mode,
     array $expected,
 ): void {
-    $db = searchFilterDatabase();
+    $db = DatabaseFixture::database();
     $query = $db->select('id')->from(new Fragment(
         "(SELECT 1 AS id, 'Alpha' AS first_name, 'Beta' AS last_name "
         . "UNION ALL SELECT 2, 'Beta', 'ALPHA' "
@@ -57,7 +38,7 @@ it('preserves grouped search conditions and bound patterns on supported database
 });
 
 it('matches identical non-ASCII values on SQLite without PHP case folding', function (): void {
-    $db = searchFilterDatabase(false);
+    $db = DatabaseFixture::database(false);
     $query = $db->select('id')->from(new Fragment(
         '(SELECT 1 AS id, ? AS name UNION ALL SELECT 2, ?) AS items',
         'Ångström',
@@ -69,7 +50,7 @@ it('matches identical non-ASCII values on SQLite without PHP case folding', func
 });
 
 it('quotes Unicode column names on every supported database', function (): void {
-    $db = searchFilterDatabase();
+    $db = DatabaseFixture::database();
     $quoted = $db->getDriver()->getQueryCompiler()->quoteIdentifier('имя_поля');
     foreach (['имя_поля', 'items.имя_поля'] as $column) {
         $query = $db->select('id')->from(new Fragment(
@@ -81,7 +62,7 @@ it('quotes Unicode column names on every supported database', function (): void 
 });
 
 it('preserves configured table prefixes and aliases in Unicode expressions', function (): void {
-    $db = searchFilterDatabase(false)->withPrefix('tenant_');
+    $db = DatabaseFixture::database(false)->withPrefix('tenant_');
     $db->execute('CREATE TABLE tenant_records (id INTEGER, "имя_поля" TEXT)');
     $db->execute("INSERT INTO tenant_records VALUES (1, 'Alpha'), (2, 'Beta')");
     foreach ([
@@ -96,7 +77,7 @@ it('preserves configured table prefixes and aliases in Unicode expressions', fun
 });
 
 it('does not prefix structured subquery aliases', function (): void {
-    $db = searchFilterDatabase(false)->withPrefix('tenant_');
+    $db = DatabaseFixture::database(false)->withPrefix('tenant_');
     $db->execute('CREATE TABLE tenant_records (id INTEGER, name TEXT, "имя_поля" TEXT, "дата" TEXT)');
     $db->execute("INSERT INTO tenant_records VALUES (1, 'Alpha', 'Alpha', '2025-02-05'), (2, 'Beta', 'Beta', '2025-02-06')");
 

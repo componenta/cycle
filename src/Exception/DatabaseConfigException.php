@@ -8,11 +8,6 @@ use InvalidArgumentException;
 
 class DatabaseConfigException extends InvalidArgumentException
 {
-    public static function missingDriver(): self
-    {
-        return new self('Cycle driver is not configured. Set the DB_DRIVER environment variable.');
-    }
-
     public static function unsupportedDriver(string $driver): self
     {
         return new self(sprintf(

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Componenta\Cycle\Filter;
 
 use Componenta\Cycle\FilterInterface;
+use Componenta\Cycle\Internal\FilterPredicate;
 use Componenta\Cycle\Internal\SqlIdentifier;
 use Cycle\Database\Query\SelectQuery;
 
@@ -25,8 +26,9 @@ final readonly class BooleanFilter implements FilterInterface
 
     public function apply(SelectQuery $query): SelectQuery
     {
+        FilterPredicate::groupAlternatives($query);
         return $query->where(
-            $this->column,
+            SqlIdentifier::column($query, $this->column),
             '=',
             $this->value
         );

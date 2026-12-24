@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Componenta\Cycle\Internal;
 
+use Componenta\Cycle\Internal\Database\SelectCompiler;
 use Cycle\Database\Driver\CompilerInterface;
 use Cycle\Database\Driver\DriverInterface;
 use Cycle\Database\Exception\BuilderException;
@@ -15,6 +16,7 @@ use UnexpectedValueException;
 /** @internal Counts the source result without changing its projection or grouping. */
 final readonly class RowCountQuery implements FragmentInterface
 {
+    /** @param SelectQuery<array<string, mixed>> $source */
     public function __construct(
         private SelectQuery $source,
         private bool $firstSelectOnly = false,
@@ -46,7 +48,7 @@ final readonly class RowCountQuery implements FragmentInterface
         // requiring ORDER BY expressions in DISTINCT projections.
         $sqlServerProbe = $this->after !== null && !$directExistence && $driver->getType() === 'SQLServer';
         $parameters = new QueryParameters();
-        $sql = $driver->getQueryCompiler()->compile(
+        $sql = SelectCompiler::forDriver($driver)->compile(
             $parameters,
             $this->source->getPrefix() ?? '',
             $postgresProbe || $sqlServerProbe ? new self($this->source) : $this,
@@ -62,7 +64,7 @@ final readonly class RowCountQuery implements FragmentInterface
             // A plain identifier (with an optional AS alias) contributes
             // exactly one column. Stars and SQL fragments require actual
             // metadata; guessing their width would break duplicate aliases.
-            $width = self::knownProjectionWidth($tokens['columns'])
+            $width = self::knownProjectionWidth($this->source->getColumns())
                 ?? $this->describeProjection($driver);
             $names = [];
             for ($index = 0; $index < $width; ++$index) {
@@ -120,7 +122,7 @@ final readonly class RowCountQuery implements FragmentInterface
     {
         // Describe every output column, including stars and duplicate names, without reading rows.
         $metadataParameters = new QueryParameters();
-        $metadataSql = $driver->getQueryCompiler()->compile(
+        $metadataSql = SelectCompiler::forDriver($driver)->compile(
             $metadataParameters,
             $this->source->getPrefix() ?? '',
             new self($this->source, firstSelectOnly: true),

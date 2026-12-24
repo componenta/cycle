@@ -4,26 +4,15 @@ declare(strict_types=1);
 
 namespace Componenta\Cycle\Tests;
 
-use Componenta\Config\ConfigFactory;
-use Componenta\Config\Environment;
-use Componenta\Cycle\ConfigProvider;
 use Componenta\Cycle\DataFetcher;
-use Componenta\DI\ContainerFactory;
+use Componenta\Cycle\Tests\Support\DatabaseFixture;
 use Cycle\Database\DatabaseInterface;
-use Cycle\Database\DatabaseManager;
 use Cycle\Database\Injection\Parameter;
 
+require_once __DIR__ . '/Support/DatabaseFixture.php';
+
 it('large relation batches match individual database predicates with cold and reused fetchers', function (string $kind, bool $prefixed): void {
-    $settings = ['DB_DRIVER' => 'sqlite', 'DB_NAME' => ':memory:'];
-    foreach (['DRIVER', 'NAME', 'HOST', 'PORT', 'USER', 'PASSWORD', 'SCHEMA', 'TRUST_SERVER_CERTIFICATE'] as $key) {
-        $value = getenv('CYCLE_TEST_DB_' . $key);
-        if ($value !== false) {
-            $settings['DB_' . $key] = $value;
-        }
-    }
-    $composition = (new ConfigFactory())->create(new Environment($settings), new ConfigProvider());
-    $db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->service(DatabaseManager::class)->database();
+    $db = DatabaseFixture::database();
 
     $prefix = $prefixed ? 'cycle_pref_' : '';
     $lookup = $db->withPrefix($prefix, false);
@@ -70,8 +59,9 @@ it('large relation batches match individual database predicates with cold and re
     );
 
     $table = $prefix . 'cycle_test_lookup';
+    $tables = new DatabaseFixture($db);
     try {
-        $db->execute("CREATE TABLE $table (lookup_key $type NOT NULL, seq INTEGER NOT NULL)");
+        $tables->table($table, "lookup_key $type NOT NULL, seq INTEGER NOT NULL");
         $db->execute("CREATE INDEX {$table}_key ON $table(lookup_key)");
         foreach ($stored as $index => $value) {
             $db->execute("INSERT INTO $table VALUES (?, ?)", [$parameter($value), new Parameter($index + 1)]);
@@ -94,7 +84,7 @@ it('large relation batches match individual database predicates with cold and re
             expect($candidate($keys))->toBe($expected);
         }
     } finally {
-        $db->execute("DROP TABLE IF EXISTS $table");
+        $tables->cleanup();
     }
 })->with([
     'wide integers' => ['integer', false],
@@ -119,12 +109,17 @@ final class RelationLookupOracleFetcher extends DataFetcher
     public function __invoke(array $keys): array
     {
         $rows = array_map(static fn (mixed $key): array => ['id' => $key], $keys);
-        return array_column($this->fetchResults($rows, null, null), 'matches');
+        return array_column($this->fetchResults($rows), 'matches');
     }
 
     protected function isBinaryRelationKey(string $column): bool
     {
         return $this->binary;
+    }
+
+    protected function relationColumns(?object $query): array
+    {
+        return [];
     }
 
     protected function loadRelations(array &$results, array $rows, ?object $query): void
@@ -139,28 +134,29 @@ final class RelationLookupOracleFetcher extends DataFetcher
 }
 
 it('does not let a permanent MySQL table change temporary table comparison rules', function (): void {
-    $db = relationEqualityDatabase();
+    $db = DatabaseFixture::database();
     if ($db->getType() !== 'MySQL') {
         \PHPUnit\Framework\Assert::markTestSkipped('MySQL temporary table shadowing.');
     }
+    $tables = new DatabaseFixture($db);
     try {
-        $db->execute('CREATE TABLE cycle_test_lookup (lookup_key VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci, seq INTEGER)');
-        $db->execute('CREATE TEMPORARY TABLE cycle_test_lookup (lookup_key VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin, seq INTEGER)');
+        $tables->table('cycle_test_lookup', 'lookup_key VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci, seq INTEGER');
+        $tables->table('cycle_test_lookup', 'lookup_key VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin, seq INTEGER', temporary: true);
         $db->execute("INSERT INTO cycle_test_lookup VALUES ('abc', 1), ('ABC', 2)");
         $keys = ['abc', 'ABC', ...array_map(static fn (int $i): string => "missing_$i", range(1, 30))];
         $expected = [[1], [2], ...array_fill(0, 30, [])];
         expect((new RelationLookupOracleFetcher($db, false))($keys))->toBe($expected);
     } finally {
-        $db->execute('DROP TEMPORARY TABLE IF EXISTS cycle_test_lookup');
-        $db->execute('DROP TABLE IF EXISTS cycle_test_lookup');
+        $tables->cleanup();
     }
 });
 
 it('preserves PostgreSQL domain-specific equality instead of coercing to its base type', function (): void {
-    $db = relationEqualityDatabase();
+    $db = DatabaseFixture::database();
     if ($db->getType() !== 'Postgres') {
         \PHPUnit\Framework\Assert::markTestSkipped('PostgreSQL domain operator resolution.');
     }
+    $db->begin();
     try {
         $db->execute('CREATE DOMAIN cycle_test_lookup_domain AS INTEGER');
         $db->execute("CREATE FUNCTION cycle_test_lookup_eq(cycle_test_lookup_domain, cycle_test_lookup_domain) RETURNS boolean LANGUAGE SQL IMMUTABLE AS 'SELECT abs($1::integer) = abs($2::integer)'");
@@ -179,19 +175,17 @@ it('preserves PostgreSQL domain-specific equality instead of coercing to its bas
         expect($expected[0])->toBe([1, 2], 'Fixture must exercise the domain-specific operator.');
         expect((new RelationLookupOracleFetcher($db, false))($keys))->toBe($expected);
     } finally {
-        $db->execute('DROP TABLE IF EXISTS cycle_test_lookup');
-        $db->execute('DROP OPERATOR IF EXISTS = (cycle_test_lookup_domain, cycle_test_lookup_domain)');
-        $db->execute('DROP FUNCTION IF EXISTS cycle_test_lookup_eq(cycle_test_lookup_domain, cycle_test_lookup_domain)');
-        $db->execute('DROP DOMAIN IF EXISTS cycle_test_lookup_domain');
+        $db->rollback();
     }
 });
 
 
 it('keeps floating point keys distinct when PHP serialization precision is reduced', function (): void {
-    $db = relationEqualityDatabase();
+    $db = DatabaseFixture::database();
     $previous = ini_set('serialize_precision', '2');
+    $tables = new DatabaseFixture($db);
     try {
-        $db->execute('CREATE TABLE cycle_test_lookup (lookup_key DECIMAL(10, 2), seq INTEGER)');
+        $tables->table('cycle_test_lookup', 'lookup_key DECIMAL(10, 2), seq INTEGER');
         $db->execute("INSERT INTO cycle_test_lookup VALUES (1.21, 1), (1.22, 2), (1.23, 3)");
         $fetcher = new RelationLookupOracleFetcher($db, false);
         $keys = [1.21, 1.22, 1.23, 1.21, null, 1.24];
@@ -212,12 +206,12 @@ it('keeps floating point keys distinct when PHP serialization precision is reduc
         if ($previous !== false) {
             ini_set('serialize_precision', $previous);
         }
-        $db->execute('DROP TABLE IF EXISTS cycle_test_lookup');
+        $tables->cleanup();
     }
 });
 
 it('reused relation fetchers follow a replacement schema and fresh comparison rules', function (): void {
-    $db = relationEqualityDatabase();
+    $db = DatabaseFixture::database();
     $fetcher = new RelationLookupOracleFetcher($db, false);
     $keys = ['1', '01', ...array_map('strval', range(10, 40))];
     $textType = match ($db->getType()) {
@@ -226,44 +220,46 @@ it('reused relation fetchers follow a replacement schema and fresh comparison ru
         'Postgres' => 'VARCHAR(64) COLLATE "C"',
         default => 'TEXT COLLATE BINARY',
     };
+    $tables = new DatabaseFixture($db);
     try {
-        $db->execute('CREATE TABLE cycle_test_lookup (lookup_key BIGINT, seq INTEGER)');
+        $tables->table('cycle_test_lookup', 'lookup_key BIGINT, seq INTEGER');
         $db->execute('INSERT INTO cycle_test_lookup VALUES (1, 1)');
         $expected = [[1], [1], ...array_fill(0, 31, [])];
         expect($fetcher($keys))->toBe($expected);
-        $db->execute('DROP TABLE cycle_test_lookup');
-        $db->execute("CREATE TABLE cycle_test_lookup (lookup_key $textType, seq INTEGER)");
+        $tables->cleanup();
+        $tables->table('cycle_test_lookup', "lookup_key $textType, seq INTEGER");
         $db->execute("INSERT INTO cycle_test_lookup VALUES ('1', 1), ('01', 2)");
         $expected = [[1], [2], ...array_fill(0, 31, [])];
         expect($fetcher($keys))->toBe($expected);
         expect((new RelationLookupOracleFetcher($db, false))($keys))->toBe($expected);
     } finally {
-        $db->execute('DROP TABLE IF EXISTS cycle_test_lookup');
+        $tables->cleanup();
     }
 });
 
 it('loads a small batch from a MySQL temporary relation table', function (): void {
-    $db = relationEqualityDatabase();
+    $db = DatabaseFixture::database();
     if ($db->getType() !== 'MySQL') {
         \PHPUnit\Framework\Assert::markTestSkipped('MySQL temporary table reopening limitation.');
     }
+    $tables = new DatabaseFixture($db);
     try {
-        $db->execute('CREATE TEMPORARY TABLE cycle_test_lookup (lookup_key INTEGER, seq INTEGER)');
+        $tables->table('cycle_test_lookup', 'lookup_key INTEGER, seq INTEGER', temporary: true);
         $db->execute('INSERT INTO cycle_test_lookup VALUES (1, 10), (2, 20)');
         $fetcher = new RelationLookupOracleFetcher($db, false);
         expect($fetcher([1, 2, 3, 1, null]))->toBe([[10], [20], [], [10], []]);
         $aliased = new RelationLookupOracleFetcher($db, false, true);
         expect($aliased([1, 2, 3, 1, null]))->toBe([[10], [20], [], [10], []]);
         // Exercise more than one batch when no exact numeric lookup applies.
-        $db->execute('DROP TEMPORARY TABLE cycle_test_lookup');
-        $db->execute('CREATE TEMPORARY TABLE cycle_test_lookup (lookup_key VARCHAR(64) CHARACTER SET latin1 COLLATE latin1_swedish_ci, seq INTEGER)');
+        $tables->cleanup();
+        $tables->table('cycle_test_lookup', 'lookup_key VARCHAR(64) CHARACTER SET latin1 COLLATE latin1_swedish_ci, seq INTEGER', temporary: true);
         $db->execute("INSERT INTO cycle_test_lookup VALUES ('abc', 1), ('ABC', 2)");
         $keys = ['abc', 'ABC', ...array_map(static fn (int $i): string => "missing_$i", range(1, 501))];
         $expected = [[1, 2], [1, 2], ...array_fill(0, 501, [])];
         expect($fetcher($keys))->toBe($expected);
         expect($aliased($keys))->toBe($expected);
     } finally {
-        $db->execute('DROP TEMPORARY TABLE IF EXISTS cycle_test_lookup');
+        $tables->cleanup();
     }
 });
 
@@ -273,36 +269,31 @@ it('does not require the default PDO column name case for MySQL metadata', funct
     }
     $db = new \Cycle\Database\Database('case-test', '', \Cycle\Database\Driver\MySQL\MySQLDriver::create(
         new \Cycle\Database\Config\MySQLDriverConfig(
-            new \Cycle\Database\Config\MySQL\TcpConnectionConfig(
-                database: getenv('CYCLE_TEST_DB_NAME') ?: 'cycle_tests',
-                host: getenv('CYCLE_TEST_DB_HOST') ?: '127.0.0.1',
-                port: (int) (getenv('CYCLE_TEST_DB_PORT') ?: 3306),
-                user: getenv('CYCLE_TEST_DB_USER') ?: 'root',
-                password: getenv('CYCLE_TEST_DB_PASSWORD') ?: '',
-                options: [\PDO::ATTR_CASE => \PDO::CASE_LOWER],
-            ),
+            DatabaseFixture::mysql([\PDO::ATTR_CASE => \PDO::CASE_LOWER]),
             queryCache: false,
         ),
     ));
+    $tables = new DatabaseFixture($db);
     try {
-        $db->execute('CREATE TABLE cycle_test_lookup (lookup_key INTEGER, seq INTEGER)');
+        $tables->table('cycle_test_lookup', 'lookup_key INTEGER, seq INTEGER');
         $db->execute('INSERT INTO cycle_test_lookup VALUES (1, 10), (2, 20)');
         $keys = range(1, 32);
         expect((new RelationLookupOracleFetcher($db, false))($keys))->toBe([[10], [20], ...array_fill(0, 30, [])]);
     } finally {
-        $db->execute('DROP TABLE IF EXISTS cycle_test_lookup');
+        $tables->cleanup();
         $db->getDriver()->disconnect();
     }
 });
 
 
 it('loads bound projection expressions from a MySQL temporary table across batches without repeating transforms', function (): void {
-    $db = relationEqualityDatabase();
+    $db = DatabaseFixture::database();
     if ($db->getType() !== 'MySQL') {
         \PHPUnit\Framework\Assert::markTestSkipped('MySQL temporary table reopening limitation.');
     }
+    $tables = new DatabaseFixture($db);
     try {
-        $db->execute('CREATE TEMPORARY TABLE cycle_test_lookup (lookup_key INTEGER, seq INTEGER)');
+        $tables->table('cycle_test_lookup', 'lookup_key INTEGER, seq INTEGER', temporary: true);
         $db->execute('INSERT INTO cycle_test_lookup VALUES (1, 10), (2, 20), (501, 30)');
         $fetcher = new BoundTemporaryRelationFetcher($db);
         $keys = [...range(1, 501), 1, null];
@@ -312,17 +303,18 @@ it('loads bound projection expressions from a MySQL temporary table across batch
         expect($fetcher([501, 2, null]))->toBe([[37], [27], []]);
         expect($fetcher->transforms)->toBe(5);
     } finally {
-        $db->execute('DROP TEMPORARY TABLE IF EXISTS cycle_test_lookup');
+        $tables->cleanup();
     }
 });
 
 it('does not interpret a relation callback exception as a database retry', function (): void {
-    $db = relationEqualityDatabase();
+    $db = DatabaseFixture::database();
     if ($db->getType() !== 'MySQL') {
         \PHPUnit\Framework\Assert::markTestSkipped('MySQL-specific retry classification.');
     }
+    $tables = new DatabaseFixture($db);
     try {
-        $db->execute('CREATE TABLE cycle_test_lookup (lookup_key INTEGER, seq INTEGER)');
+        $tables->table('cycle_test_lookup', 'lookup_key INTEGER, seq INTEGER');
         $db->execute('INSERT INTO cycle_test_lookup VALUES (1, 10), (2, 20)');
         $fetcher = new BoundTemporaryRelationFetcher($db);
         $cause = new \PDOException('Application callback failed.');
@@ -340,7 +332,7 @@ it('does not interpret a relation callback exception as a database retry', funct
         expect($fetcher([1, 2]))->toBe([[17], [27]]);
         expect($fetcher->transforms)->toBe(3);
     } finally {
-        $db->execute('DROP TABLE IF EXISTS cycle_test_lookup');
+        $tables->cleanup();
     }
 });
 
@@ -352,7 +344,12 @@ final class BoundTemporaryRelationFetcher extends DataFetcher
     public function __invoke(array $keys): array
     {
         $rows = array_map(static fn (mixed $key): array => ['id' => $key], $keys);
-        return array_column($this->fetchResults($rows, null, null), 'matches');
+        return array_column($this->fetchResults($rows), 'matches');
+    }
+
+    protected function relationColumns(?object $query): array
+    {
+        return [];
     }
 
     protected function loadRelations(array &$results, array $rows, ?object $query): void
@@ -372,17 +369,18 @@ final class BoundTemporaryRelationFetcher extends DataFetcher
 }
 
 it('retains a shadowed PostgreSQL integer equality operator', function (): void {
-    $db = relationEqualityDatabase();
+    $db = DatabaseFixture::database();
     if ($db->getType() !== 'Postgres') {
         \PHPUnit\Framework\Assert::markTestSkipped('PostgreSQL operator visibility.');
     }
+    $db->begin();
     try {
         $db->execute('CREATE SCHEMA cycle_test_lookup_schema');
         $db->execute("CREATE FUNCTION cycle_test_lookup_schema.equal_int(INTEGER, INTEGER) RETURNS boolean LANGUAGE SQL IMMUTABLE AS 'SELECT abs($1) OPERATOR(pg_catalog.=) abs($2)'");
         $db->execute('CREATE OPERATOR cycle_test_lookup_schema.= (LEFTARG = INTEGER, RIGHTARG = INTEGER, FUNCTION = cycle_test_lookup_schema.equal_int)');
         $db->execute('CREATE TABLE cycle_test_lookup (lookup_key INTEGER, seq INTEGER)');
         $db->execute('INSERT INTO cycle_test_lookup VALUES (1, 1), (-1, 2)');
-        $db->execute('SET search_path TO cycle_test_lookup_schema, pg_catalog, public');
+        $db->execute('SET LOCAL search_path TO cycle_test_lookup_schema, pg_catalog, public');
         $keys = [1, -1, ...range(10, 40)];
         $fetcher = new RelationLookupOracleFetcher($db, false);
         $expected = [[1, 2], [1, 2], ...array_fill(0, 31, [])];
@@ -393,20 +391,19 @@ it('retains a shadowed PostgreSQL integer equality operator', function (): void 
         expect($fetcher($keys))->toBe($expected);
         expect($fetcher($keys))->toBe($expected);
     } finally {
-        $db->execute('RESET search_path');
-        $db->execute('DROP TABLE IF EXISTS cycle_test_lookup');
-        $db->execute('DROP SCHEMA IF EXISTS cycle_test_lookup_schema CASCADE');
+        $db->rollback();
     }
 });
 
 
 it('matches SQL Server collated text against individual predicates including ANSI and Unicode', function (string $type, string $collation, bool $unicodeKeys): void {
-    $db = relationEqualityDatabase();
+    $db = DatabaseFixture::database();
     if ($db->getType() !== 'SQLServer') {
         \PHPUnit\Framework\Assert::markTestSkipped('SQL Server text comparison.');
     }
+    $tables = new DatabaseFixture($db);
     try {
-        $db->execute("CREATE TABLE cycle_test_lookup (lookup_key $type COLLATE $collation, seq INTEGER)");
+        $tables->table('cycle_test_lookup', "lookup_key $type COLLATE $collation, seq INTEGER");
         $db->execute('CREATE INDEX cycle_test_lookup_idx ON cycle_test_lookup(lookup_key)');
         $stored = ['abc', 'ABC', 'abc ', 'a', 'A', 'á', 'é', 'e', 'å', 'a-b', 'a b', '0', '00', '', ' ', 'x"y', "x\\y", "x'y"];
         foreach ($stored as $index => $value) {
@@ -427,7 +424,7 @@ it('matches SQL Server collated text against individual predicates including ANS
         expect($fetcher($keys))->toBe($expected);
         expect($fetcher($keys))->toBe($expected);
     } finally {
-        $db->execute('DROP TABLE IF EXISTS cycle_test_lookup');
+        $tables->cleanup();
     }
 })->with([
     'ANSI case insensitive' => ['VARCHAR(64)', 'Latin1_General_100_CI_AS', false],
@@ -440,7 +437,7 @@ it('matches SQL Server collated text against individual predicates including ANS
 
 
 it('preserves MySQL in-range noncanonical integer strings and latin1 ASCII comparisons', function (bool $numeric): void {
-    $db = relationEqualityDatabase();
+    $db = DatabaseFixture::database();
     if ($db->getType() !== 'MySQL') {
         \PHPUnit\Framework\Assert::markTestSkipped('MySQL derived key comparison.');
     }
@@ -449,8 +446,9 @@ it('preserves MySQL in-range noncanonical integer strings and latin1 ASCII compa
     $keys = $numeric
         ? ['-02147483648', '0002147483647', '-003', '-0', '0000', '01', '1', '002', ...array_map('strval', range(10, 45))]
         : ['abc', 'AbC', 'ABC ', 'e', 'E', 'a', '0', '00', '', ' ', 'x"y', "x\\y", ...array_map('strval', range(10, 45))];
+    $tables = new DatabaseFixture($db);
     try {
-        $db->execute("CREATE TABLE cycle_test_lookup (lookup_key $type, seq INTEGER)");
+        $tables->table('cycle_test_lookup', "lookup_key $type, seq INTEGER");
         $db->execute('CREATE INDEX cycle_test_lookup_idx ON cycle_test_lookup(lookup_key)');
         foreach ($stored as $index => $value) {
             $db->execute('INSERT INTO cycle_test_lookup VALUES (?, ?)', [new Parameter($value), new Parameter($index + 1)]);
@@ -473,16 +471,17 @@ it('preserves MySQL in-range noncanonical integer strings and latin1 ASCII compa
             expect($fetcher($keys))->toBe($expected);
         }
     } finally {
-        $db->execute('DROP TABLE IF EXISTS cycle_test_lookup');
+        $tables->cleanup();
     }
 })->with([true, false]);
 
 
 it('uses the native PostgreSQL array expansion even with an application overload', function (): void {
-    $db = relationEqualityDatabase();
+    $db = DatabaseFixture::database();
     if ($db->getType() !== 'Postgres') {
         \PHPUnit\Framework\Assert::markTestSkipped('PostgreSQL array function resolution.');
     }
+    $db->begin();
     try {
         $db->execute('CREATE FUNCTION public.unnest(VARCHAR[]) RETURNS SETOF VARCHAR LANGUAGE SQL IMMUTABLE AS \'SELECT NULL::VARCHAR WHERE FALSE\'');
         $db->execute('CREATE TABLE cycle_test_lookup (lookup_key VARCHAR(64), seq INTEGER)');
@@ -494,16 +493,16 @@ it('uses the native PostgreSQL array expansion even with an application overload
         expect($fetcher($keys))->toBe($expected);
         expect($fetcher($keys))->toBe($expected);
     } finally {
-        $db->execute('DROP TABLE IF EXISTS cycle_test_lookup');
-        $db->execute('DROP FUNCTION IF EXISTS public.unnest(VARCHAR[])');
+        $db->rollback();
     }
 });
 
 it('retains PostgreSQL nondeterministic ICU collation in batched comparisons', function (): void {
-    $db = relationEqualityDatabase();
+    $db = DatabaseFixture::database();
     if ($db->getType() !== 'Postgres') {
         \PHPUnit\Framework\Assert::markTestSkipped('PostgreSQL ICU collation.');
     }
+    $db->begin();
     try {
         $db->execute("CREATE COLLATION cycle_test_lookup_ci (provider = icu, locale = 'und-u-ks-level2', deterministic = false)");
         $db->execute('CREATE TABLE cycle_test_lookup (lookup_key TEXT COLLATE cycle_test_lookup_ci, seq INTEGER)');
@@ -523,8 +522,7 @@ it('retains PostgreSQL nondeterministic ICU collation in batched comparisons', f
         expect($fetcher($keys))->toBe($expected);
         expect($fetcher($keys))->toBe($expected);
     } finally {
-        $db->execute('DROP TABLE IF EXISTS cycle_test_lookup');
-        $db->execute('DROP COLLATION IF EXISTS cycle_test_lookup_ci');
+        $db->rollback();
     }
 });
 
@@ -534,19 +532,13 @@ it('groups MySQL zerofill integer keys with stringified PDO results', function (
     }
     $db = new \Cycle\Database\Database('zerofill-test', '', \Cycle\Database\Driver\MySQL\MySQLDriver::create(
         new \Cycle\Database\Config\MySQLDriverConfig(
-            new \Cycle\Database\Config\MySQL\TcpConnectionConfig(
-                database: getenv('CYCLE_TEST_DB_NAME') ?: 'cycle_tests',
-                host: getenv('CYCLE_TEST_DB_HOST') ?: '127.0.0.1',
-                port: (int) (getenv('CYCLE_TEST_DB_PORT') ?: 3306),
-                user: getenv('CYCLE_TEST_DB_USER') ?: 'root',
-                password: getenv('CYCLE_TEST_DB_PASSWORD') ?: '',
-                options: [\PDO::ATTR_STRINGIFY_FETCHES => true, \PDO::ATTR_EMULATE_PREPARES => false],
-            ),
+            DatabaseFixture::mysql([\PDO::ATTR_STRINGIFY_FETCHES => true, \PDO::ATTR_EMULATE_PREPARES => false]),
             queryCache: false,
         ),
     ));
+    $tables = new DatabaseFixture($db);
     try {
-        $db->execute('CREATE TABLE cycle_test_lookup (lookup_key INT(10) ZEROFILL, seq INTEGER)');
+        $tables->table('cycle_test_lookup', 'lookup_key INT(10) ZEROFILL, seq INTEGER');
         $db->execute('INSERT INTO cycle_test_lookup VALUES (0, 10), (1, 11), (2, 12), (4294967295, 13)');
         $keys = [0, 1, 2, 4294967295, ...range(10, 40)];
         $expected = [[10], [11], [12], [13], ...array_fill(0, 31, [])];
@@ -554,19 +546,20 @@ it('groups MySQL zerofill integer keys with stringified PDO results', function (
         expect($fetcher($keys))->toBe($expected);
         expect($fetcher($keys))->toBe($expected);
     } finally {
-        $db->execute('DROP TABLE IF EXISTS cycle_test_lookup');
+        $tables->cleanup();
         $db->getDriver()->disconnect();
     }
 });
 
 
 it('preserves MySQL PAD SPACE and NO PAD comparisons across the batch threshold', function (string $type, string $collation): void {
-    $db = relationEqualityDatabase();
+    $db = DatabaseFixture::database();
     if ($db->getType() !== 'MySQL') {
         \PHPUnit\Framework\Assert::markTestSkipped('MySQL collation padding rules.');
     }
+    $tables = new DatabaseFixture($db);
     try {
-        $db->execute("CREATE TABLE cycle_test_lookup (lookup_key $type CHARACTER SET utf8mb4 COLLATE $collation, seq INTEGER)");
+        $tables->table('cycle_test_lookup', "lookup_key $type CHARACTER SET utf8mb4 COLLATE $collation, seq INTEGER");
         $db->execute('CREATE INDEX cycle_test_lookup_idx ON cycle_test_lookup(lookup_key)');
         $stored = ['abc', 'abc ', 'abc  ', 'ABC', '', ' ', 'a', "a\t", "a\n", 'é', "e\u{0301}"];
         foreach ($stored as $index => $value) {
@@ -586,7 +579,7 @@ it('preserves MySQL PAD SPACE and NO PAD comparisons across the batch threshold'
         expect($fetcher($keys))->toBe($expected);
         expect($fetcher($keys))->toBe($expected);
     } finally {
-        $db->execute('DROP TABLE IF EXISTS cycle_test_lookup');
+        $tables->cleanup();
     }
 })->with([
     'varying PAD SPACE' => ['VARCHAR(64)', 'utf8mb4_unicode_ci'],
@@ -595,12 +588,13 @@ it('preserves MySQL PAD SPACE and NO PAD comparisons across the batch threshold'
 ]);
 
 it('preserves SQL Server Unicode control characters and supplementary characters across the batch threshold', function (): void {
-    $db = relationEqualityDatabase();
+    $db = DatabaseFixture::database();
     if ($db->getType() !== 'SQLServer') {
         \PHPUnit\Framework\Assert::markTestSkipped('SQL Server JSON Unicode comparison.');
     }
+    $tables = new DatabaseFixture($db);
     try {
-        $db->execute('CREATE TABLE cycle_test_lookup (lookup_key NVARCHAR(256) COLLATE Latin1_General_100_BIN2, seq INTEGER)');
+        $tables->table('cycle_test_lookup', 'lookup_key NVARCHAR(256) COLLATE Latin1_General_100_BIN2, seq INTEGER');
         $db->execute('CREATE INDEX cycle_test_lookup_idx ON cycle_test_lookup(lookup_key)');
         $stored = ['a', "a\0", "a\0b", "a\t", "a\r\n", "a\n", '"', '\\', '😀', '𐐀', 'é', "e\u{0301}", '', ' '];
         foreach ($stored as $index => $value) {
@@ -620,7 +614,7 @@ it('preserves SQL Server Unicode control characters and supplementary characters
         expect($fetcher($keys))->toBe($expected);
         expect($fetcher($keys))->toBe($expected);
     } finally {
-        $db->execute('DROP TABLE IF EXISTS cycle_test_lookup');
+        $tables->cleanup();
     }
 });
 
@@ -631,21 +625,15 @@ it('preserves MySQL text parameter conversion when comparing to binary columns',
     }
     $db = new \Cycle\Database\Database('charset-test', '', \Cycle\Database\Driver\MySQL\MySQLDriver::create(
         new \Cycle\Database\Config\MySQLDriverConfig(
-            new \Cycle\Database\Config\MySQL\TcpConnectionConfig(
-                database: getenv('CYCLE_TEST_DB_NAME') ?: 'cycle_tests',
-                host: getenv('CYCLE_TEST_DB_HOST') ?: '127.0.0.1',
-                port: (int) (getenv('CYCLE_TEST_DB_PORT') ?: 3306),
-                user: getenv('CYCLE_TEST_DB_USER') ?: 'root',
-                password: getenv('CYCLE_TEST_DB_PASSWORD') ?: '',
-                options: [\PDO::ATTR_EMULATE_PREPARES => true],
-            ),
+            DatabaseFixture::mysql([\PDO::ATTR_EMULATE_PREPARES => true]),
             queryCache: false,
         ),
     ));
+    $tables = new DatabaseFixture($db);
     try {
         $db->execute('SET NAMES latin1');
         $db->execute('SET character_set_connection = utf8mb4');
-        $db->execute('CREATE TABLE cycle_test_lookup (lookup_key VARBINARY(32), seq INTEGER)');
+        $tables->table('cycle_test_lookup', 'lookup_key VARBINARY(32), seq INTEGER');
         $db->execute("INSERT INTO cycle_test_lookup VALUES (X'E9', 1), (X'C3A9', 2), (X'C383C2A9', 3)");
         $keys = ["\xe9", "\xc3\xa9", ...array_map('strval', range(1, 40))];
         $expected = [];
@@ -662,7 +650,7 @@ it('preserves MySQL text parameter conversion when comparing to binary columns',
         expect($fetcher($keys))->toBe($expected);
         expect($fetcher($keys))->toBe($expected);
     } finally {
-        $db->execute('DROP TABLE IF EXISTS cycle_test_lookup');
+        $tables->cleanup();
         $db->getDriver()->disconnect();
     }
 });
@@ -674,21 +662,15 @@ it('preserves printable text keys and original binary bytes across MySQL connect
     }
     $db = new \Cycle\Database\Database('ascii-binary-test', '', \Cycle\Database\Driver\MySQL\MySQLDriver::create(
         new \Cycle\Database\Config\MySQLDriverConfig(
-            new \Cycle\Database\Config\MySQL\TcpConnectionConfig(
-                database: getenv('CYCLE_TEST_DB_NAME') ?: 'cycle_tests',
-                host: getenv('CYCLE_TEST_DB_HOST') ?: '127.0.0.1',
-                port: (int) (getenv('CYCLE_TEST_DB_PORT') ?: 3306),
-                user: getenv('CYCLE_TEST_DB_USER') ?: 'root',
-                password: getenv('CYCLE_TEST_DB_PASSWORD') ?: '',
-                options: [\PDO::ATTR_EMULATE_PREPARES => $emulate],
-            ),
+            DatabaseFixture::mysql([\PDO::ATTR_EMULATE_PREPARES => $emulate]),
             queryCache: false,
         ),
     ));
+    $tables = new DatabaseFixture($db);
     try {
         $db->execute('SET NAMES latin1');
         $db->execute('SET character_set_connection = ' . $connection);
-        $db->execute('CREATE TABLE cycle_test_lookup (lookup_key VARBINARY(64), seq INTEGER)');
+        $tables->table('cycle_test_lookup', 'lookup_key VARBINARY(64), seq INTEGER');
         $db->execute('CREATE INDEX cycle_test_lookup_idx ON cycle_test_lookup(lookup_key)');
         $db->execute("INSERT INTO cycle_test_lookup VALUES (X'61', 1), (X'6120', 2), (X'41', 3), (X'0061', 4), (X'00610020', 5), (X'0041', 6), (X'', 7), (X'302031', 8), (X'612262', 9), (X'615C62', 10)");
         $keys = ['a', 'a ', 'A', '', '0 1', 'a"b', "a\\b", ...array_map('strval', range(10, 40))];
@@ -712,7 +694,7 @@ it('preserves printable text keys and original binary bytes across MySQL connect
         expect($fetcher($keys))->toBe($oracle());
         expect($fetcher($keys))->toBe($oracle());
     } finally {
-        $db->execute('DROP TABLE IF EXISTS cycle_test_lookup');
+        $tables->cleanup();
         $db->getDriver()->disconnect();
     }
 })->with([

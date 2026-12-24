@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Componenta\Cycle\Factory;
 
 use Componenta\Cycle\ConfigKey;
@@ -10,7 +12,11 @@ final class SchemaFactory
 {
     public function __invoke(ContainerValue $container): Schema
     {
-        $config = $container->config;
-        return new Schema($config->array(ConfigKey::ROOT, [])[ConfigKey::SCHEMA] ?? []);
+        $schema = $container->config->array(ConfigKey::ROOT, [])[ConfigKey::SCHEMA] ?? [];
+        if (!is_array($schema)) {
+            throw new \InvalidArgumentException('Cycle schema must be an array.');
+        }
+
+        return new Schema($schema);
     }
 }

@@ -6,6 +6,7 @@ namespace Componenta\Cycle\Internal;
 
 use Closure;
 use Componenta\Caster\CasterProviderInterface;
+use InvalidArgumentException;
 use RuntimeException;
 use TypeError;
 
@@ -26,46 +27,67 @@ final class RowMapper
 
     public function __construct(private readonly ?CasterProviderInterface $casterProvider) {}
 
-    /**
-     * @param list<string> $methods Methods visible in the fetcher's scope.
-     * @return array<string, string>
-     */
-    public static function discoverMethods(array $methods, Closure $camelToSnake): array
+    /** @param array<array-key, mixed> $mappers */
+    public static function validateMappers(array $mappers): void
     {
-        $resolved = [];
-        foreach ($methods as $method) {
-            if (str_starts_with($method, 'map') && $method !== 'mapField') {
-                $resolved[$camelToSnake(lcfirst(substr($method, 3)))] = $method;
+        foreach ($mappers as $field => $mapper) {
+            if (!is_string($field) || $field === '' || !$mapper instanceof Closure) {
+                throw new InvalidArgumentException('Value mappers must map input column names to closures.');
             }
         }
-        return $resolved;
     }
 
     /**
-     * Map an ordinary row without allocating callbacks or calling extension
-     * hooks. Only used when the default hooks are active and no casters or
-     * custom mapper methods are configured.
+     * Only visit configured columns. Preserve absent fields, SQL NULL and
+     * the unmodified input seen by every value mapper.
+     *
+     * @param array<string, mixed> $row
+     * @param array<string, string> $casters
+     * @param array<string, Closure> $mappers
+     * @return array<string, mixed>
      */
-    public function transform(array $data, array $fieldMapping, bool $autoMap): array
+    public function values(array $row, ?object $query, array $casters, array $mappers): array
     {
+        $values = $row;
+        foreach ($casters as $key => $name) {
+            if (array_key_exists($key, $row)) {
+                $values[$key] = $this->cast($key, $name, $row[$key]);
+            }
+        }
+        foreach ($mappers as $key => $mapper) {
+            if (array_key_exists($key, $row)) {
+                // A by-reference callback can mutate only its copy of the input.
+                $input = $row;
+                $values[$key] = $mapper($values[$key], $input, $query);
+            }
+        }
+
+        return $values;
+    }
+
+    /**
+     * Project in input order so the final occurrence of a name wins.
+     *
+     * @param array<array-key, mixed> $data
+     * @param array<string, string> $fieldMapping
+     * @param (Closure(string): string)|null $namer
+     * @return array<string, mixed>
+     */
+    public function transform(array $data, array $fieldMapping, bool $autoMap, ?Closure $namer): array
+    {
+        // Never reuse a default name for a custom or disabled naming policy.
+        $names = $autoMap && $namer === null ? $this->names : [];
         $transformed = [];
         foreach ($data as $key => $value) {
             if (!is_string($key)) {
                 throw new TypeError('Database field names must be strings.');
             }
-            $mappedKey = $fieldMapping[$key] ?? ($autoMap ? ($this->names[$key] ?? $this->rememberName($key)) : $key);
-            if (!is_string($mappedKey)) {
-                throw new TypeError('Mapped database field names must be strings.');
-            }
+            $mappedKey = $fieldMapping[$key] ?? $names[$key] ?? ($namer !== null
+                ? $namer($key)
+                : ($autoMap ? $this->rememberName($key) : $key));
             $transformed[$mappedKey] = $value;
         }
         return $transformed;
-    }
-
-    /** Pure default name conversion; also used by the virtual-hook path. */
-    public function mappedName(string $key): string
-    {
-        return $this->names[$key] ?? $this->rememberName($key);
     }
 
     private function rememberName(string $key): string
@@ -83,7 +105,7 @@ final class RowMapper
         return lcfirst(str_replace('_', '', ucwords($string, '_')));
     }
 
-    public function cast(string $field, string $casterName, mixed $value): mixed
+    private function cast(string $field, string $casterName, mixed $value): mixed
     {
         if ($this->casterProvider === null) {
             throw new RuntimeException(sprintf(

@@ -8,14 +8,12 @@ composer bench
 
 The suite uses PHPBench with nine iterations, explicit revolutions and warmup for repeated paths. Setup and behavioral preflight are outside the measured operations. The data fetcher subjects cover default/custom transformations, fresh fetcher instances, ordinary/deep-offset pages with and without total counts, and all three batched relation types with indexed SQLite tables. The RelationDatabaseBench suite also runs on MySQL, PostgreSQL and SQL Server, verifying the full relation result before timing integer, binary, noncanonical numeric-text, collated-text and bound-projection scenarios for pages of 10 and 1,000 rows and fresh fetcher instances. Database subjects use five iterations; the other subjects use nine. ORM subjects cover extraction with and without relations, and hydration/extraction with fresh and reused entity factories. A cold subject starts with a fresh object instance or factory; it does not imply a cold operating-system or database cache.
 
-Compare two source revisions on the same machine, using the same current benchmark suite and installed dependencies:
+Compare revisions on the same machine with the same installed dependencies. The workflow runs each revision with its own source, fixtures, benchmark classes and PHPBench configuration. Compare only shared subjects with equivalent inputs and preflight checks. For a local comparison in Bash, set `BENCH_BASELINE` to a revision that includes the benchmark suite. The temporary directory holds the extracted suite and logs.
 
 ```sh
-baseline=$(mktemp -d)
-git archive 5a6065ad5f1ce7f47b2778a831008403ad27449e src | tar -x -C "$baseline"
-CYCLE_BENCH_SOURCE_ROOT="$baseline/src" composer bench
-composer bench
-rm -rf "$baseline"
+export RUNNER_TEMP="$(mktemp -d)" GITHUB_SHA="$(git rev-parse HEAD)"
+BENCH_BASELINE="$BENCH_BASELINE" bash benchmarks/compare.sh
+echo "$RUNNER_TEMP"
 ```
 
 The `CYCLE_BENCH_SOURCE_ROOT` override loads every Componenta Cycle class from the selected source tree; it must be compatible with the current benchmark's public contracts. Do not compare absolute times from different runners. The following historical measurements used the former standalone nine-sample harness and are not directly comparable with PHPBench output.

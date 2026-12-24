@@ -10,6 +10,10 @@ use Cycle\Database\Query\SelectQuery;
 /** @internal Prevents DBAL's SQL Server ROW_NUMBER projection fallback. */
 final class PaginationOrder
 {
+    /**
+     * @param SelectQuery<array<string, mixed>> $query
+     * @return SelectQuery<array<string, mixed>>
+     */
     public static function forPage(SelectQuery $query): SelectQuery
     {
         $tokens = $query->getTokens();

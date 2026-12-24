@@ -12,7 +12,8 @@ use Cycle\Database\Query\SelectQuery;
 interface FilterInterface
 {
     /**
-     * Apply condition to the query.
+     * @param SelectQuery<array<string, mixed>> $query
+     * @return SelectQuery<array<string, mixed>>
      */
     public function apply(SelectQuery $query): SelectQuery;
 }

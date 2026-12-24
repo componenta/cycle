@@ -245,7 +245,7 @@ jobs:
           packages: 'config di identity'
       - name: Resolve Config, DI and Identity together
         run: |
-          composer update --with="componenta/identity:^1.1.1" --no-interaction --prefer-dist
+          composer update --with="componenta/identity:^1.3" --no-interaction --prefer-dist
           composer show --direct
       - run: composer test
 

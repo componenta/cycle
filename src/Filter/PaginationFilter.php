@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Componenta\Cycle\Filter;
 
 use Componenta\Cycle\FilterInterface;
+use Componenta\Cycle\Internal\PaginationMetadataResolver;
 use Componenta\Cycle\Query\PaginableInterface;
 use Cycle\Database\Query\SelectQuery;
 
@@ -14,12 +15,7 @@ final readonly class PaginationFilter implements FilterInterface
         private int $limit = 10,
         private int $offset = 0,
     ) {
-        if ($this->limit < 1) {
-            throw new \InvalidArgumentException('Pagination limit must be positive.');
-        }
-        if ($this->offset < 0) {
-            throw new \InvalidArgumentException('Pagination offset must be non-negative.');
-        }
+        PaginationMetadataResolver::validate($this->limit, $this->offset);
     }
 
     public function apply(SelectQuery $query): SelectQuery

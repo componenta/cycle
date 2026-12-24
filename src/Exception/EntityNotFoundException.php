@@ -15,8 +15,13 @@ class EntityNotFoundException extends RuntimeException
         public readonly string $role,
         public readonly mixed $id,
     ) {
+        $label = match (true) {
+            is_array($id) => json_encode($id, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE) ?: 'array',
+            is_scalar($id), $id instanceof \Stringable => (string) $id,
+            default => get_debug_type($id),
+        };
         parent::__construct(
-            sprintf('Entity [%s] with id [%s] not found', $role, (string) $id)
+            sprintf('Entity [%s] with id [%s] not found', $role, $label)
         );
     }
 }

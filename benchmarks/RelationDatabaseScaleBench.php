@@ -4,14 +4,12 @@ declare(strict_types=1);
 
 namespace Componenta\Cycle\Benchmark;
 
-use Componenta\Config\ConfigFactory;
-use Componenta\Config\Environment;
-use Componenta\Cycle\ConfigProvider;
 use Componenta\Cycle\DataFetcher;
-use Componenta\DI\ContainerFactory;
+use Componenta\Cycle\Tests\Support\DatabaseFixture;
 use Cycle\Database\DatabaseInterface;
-use Cycle\Database\DatabaseManager;
 use PhpBench\Attributes as Bench;
+
+require_once __DIR__ . '/../tests/Support/DatabaseFixture.php';
 
 /**
  * Selective relation lookups against a substantially larger indexed table.
@@ -25,6 +23,7 @@ final class RelationDatabaseScaleBench
 {
     private const int ROWS = 65536;
     private DatabaseInterface $db;
+    private ?DatabaseFixture $tables = null;
     private ScaleRelationFetcher $fetcher;
     private array $small;
     private array $large;
@@ -42,17 +41,18 @@ final class RelationDatabaseScaleBench
 
     public function prepare(array $params): void
     {
-        $settings = ['DB_DRIVER' => 'sqlite', 'DB_NAME' => ':memory:'];
-        foreach (['DRIVER', 'NAME', 'HOST', 'PORT', 'USER', 'PASSWORD', 'SCHEMA', 'TRUST_SERVER_CERTIFICATE'] as $name) {
-            $value = getenv('CYCLE_TEST_DB_' . $name);
-            if ($value !== false) {
-                $settings['DB_' . $name] = $value;
-            }
+        $this->db = DatabaseFixture::database();
+        $this->tables = new DatabaseFixture($this->db);
+        try {
+            $this->populate($params);
+        } catch (\Throwable $error) {
+            $this->cleanup();
+            throw $error;
         }
-        $composition = (new ConfigFactory())->create(new Environment($settings), new ConfigProvider());
-        $this->db = (new ContainerFactory())->create($composition->config, $composition->dependencies)
-            ->service(DatabaseManager::class)->database();
-        $this->cleanup();
+    }
+
+    private function populate(array $params): void
+    {
         $driver = $this->db->getType();
         $text = $params['text'];
         $binaryText = $params['binaryText'];
@@ -62,7 +62,7 @@ final class RelationDatabaseScaleBench
             'Postgres' => 'VARCHAR(32) COLLATE "C"',
             default => 'TEXT COLLATE NOCASE',
         });
-        $this->db->execute("CREATE TABLE cycle_bench_scale (seq INTEGER NOT NULL, lookup_key $type NOT NULL)");
+        $this->tables->table('cycle_bench_scale', "seq INTEGER NOT NULL, lookup_key $type NOT NULL");
         $key = static fn (string $seq): string => !$text ? $seq
             : match ($driver) {
                 'SQLite', 'Postgres' => "'key_' || ($seq)",
@@ -95,7 +95,8 @@ final class RelationDatabaseScaleBench
 
     public function cleanup(): void
     {
-        $this->db->execute('DROP TABLE IF EXISTS cycle_bench_scale');
+        $this->tables?->cleanup();
+        $this->tables = null;
     }
 
     private static function verify(array $rows, array $indices): void
@@ -126,7 +127,12 @@ final class ScaleRelationFetcher extends DataFetcher
     public function __invoke(array $keys): array
     {
         $rows = array_map(static fn (mixed $key): array => ['id' => $key], $keys);
-        return $this->fetchResults($rows, null, null);
+        return $this->fetchResults($rows);
+    }
+
+    protected function relationColumns(?object $query): array
+    {
+        return [];
     }
 
     protected function loadRelations(array &$results, array $rows, ?object $query): void

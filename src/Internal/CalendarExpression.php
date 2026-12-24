@@ -23,6 +23,7 @@ final class CalendarExpression
         }
     }
 
+    /** @param SelectQuery<array<string, mixed>> $query */
     public static function forQuery(SelectQuery $query, string $column, string $function): FragmentInterface
     {
         $function = strtoupper($function);
@@ -48,6 +49,7 @@ final class CalendarExpression
                 'YEAR' => '%Y',
                 'MONTH' => '%m',
                 'DAY' => '%d',
+                default => throw new InvalidArgumentException('Unsupported calendar function.'),
             };
 
             // STRFTIME returns TEXT; arithmetic produces a number so the

@@ -9,6 +9,101 @@ use Componenta\Caster\CasterProviderInterface;
 use Componenta\Cycle\DataFetcher;
 use Cycle\Database\DatabaseInterface;
 
+it('maps only registered input fields including nulls and keeps the original row across projections', function (): void {
+    $fetch = new class($this->createStub(DatabaseInterface::class)) extends DataFetcher {
+        protected array $fieldMapping = ['amount' => 'total'];
+        public string $prefix = 'A';
+
+        public function __invoke(array $rows): iterable
+        {
+            return $this->fetchResults($rows);
+        }
+
+        protected function valueMappers(): array
+        {
+            return [
+                'amount' => $this->decorate(...),
+                'HTTP_code' => static fn (?int $value, array $row): string => ($row['amount'] ?? '-') . '/' . ($value ?? 'null'),
+            ];
+        }
+
+        private function decorate(string $value): string
+        {
+            return $this->prefix . $value;
+        }
+
+        protected function mapRow(): never
+        {
+            throw new \LogicException('Unregistered helpers must not run.');
+        }
+    };
+
+    expect($fetch([
+        ['amount' => '42', 'HTTP_code' => null, 'row' => 'ok'],
+        ['total' => '3.5'],
+        ['amount' => '42', 'total' => '3.5'],
+        ['HTTP_code' => 200],
+    ]))->toBe([
+        ['total' => 'A42', 'hTTPCode' => '42/null', 'row' => 'ok'],
+        ['total' => '3.5'],
+        ['total' => '3.5'],
+        ['hTTPCode' => '-/200'],
+    ]);
+
+    $copy = clone $fetch;
+    $copy->prefix = 'B';
+    expect($copy([['amount' => '2']]))->toBe([['total' => 'B2']]);
+});
+
+it('keeps the registered callbacks local to each fetch including a nested read', function (): void {
+    $fetch = new class($this->createStub(DatabaseInterface::class)) extends DataFetcher {
+        public string $prefix = 'outer';
+
+        public function __invoke(iterable $rows): iterable
+        {
+            return $this->fetchResults($rows);
+        }
+
+        protected function valueMappers(): array
+        {
+            $prefix = $this->prefix;
+            return ['id' => static fn (int $id): string => $prefix . $id];
+        }
+    };
+
+    $rows = (static function () use ($fetch) {
+        yield ['id' => 1];
+        $fetch->prefix = 'nested';
+        expect($fetch([['id' => 3]]))->toBe([['id' => 'nested3']]);
+        yield ['id' => 2];
+    })();
+
+    expect($fetch($rows))->toBe([['id' => 'outer1'], ['id' => 'outer2']]);
+});
+
+it('rejects invalid mapper registrations even for empty results', function (array $invalid): void {
+    $fetch = new class($this->createStub(DatabaseInterface::class)) extends DataFetcher {
+        public array $registrations;
+
+        public function __invoke(array $registrations): iterable
+        {
+            $this->registrations = $registrations;
+            return $this->fetchResults([]);
+        }
+
+        protected function valueMappers(): array
+        {
+            return $this->registrations;
+        }
+    };
+
+    expect(fn () => $fetch($invalid))->toThrow(\InvalidArgumentException::class, 'Value mappers');
+})->with([
+    'method name string' => [['title' => 'trim']],
+    'empty input name' => [['' => static fn () => null]],
+    'numeric input name' => [[static fn () => null]],
+]);
+
 it('mapping preserves custom hooks and caster order', function (): void {
     $caster = $this->createStub(CasterInterface::class);
     $caster->method('cast')->willReturnCallback(static fn(mixed $value): int => (int) $value);
@@ -88,14 +183,25 @@ it('cached default names preserve mutable policy and varied projections', functi
 it('honors overridden naming hooks during default mapping', function (): void {
     $fetcher = new CustomSnakeMappingFetcher($this->createStub(DatabaseInterface::class));
     expect($fetcher(['first_name' => 'Alice']))->toBe(['custom_first_name' => 'Alice']);
+    $fetcher->disableCamelCase();
+    expect($fetcher(['first_name' => 'Alice', 'total_value' => 2]))
+        ->toBe(['custom_first_name' => 'Alice', 'amount' => 2]);
+});
+
+it('rejects declared casters without a provider during construction', function (): void {
+    $db = $this->createStub(DatabaseInterface::class);
+    expect(fn () => new MappingContractFetcher($db))->toThrow(
+        \LogicException::class, MappingContractFetcher::class . ' declares casters but has no CasterProvider.',
+    );
 });
 
 it('missing caster provider fails through public fetch', function (): void {
-    $fetcher = new MappingContractFetcher($this->createStub(DatabaseInterface::class));
+    $fetcher = new PlainMappingFetcher($this->createStub(DatabaseInterface::class));
+    $fetcher->enableAmountCaster();
     $this->expectException(\RuntimeException::class);
     $this->expectExceptionMessage('Caster "integer" is registered for field "total_value", but CasterProvider is not provided');
 
-    $fetcher(['total_value' => '5'], (object) ['increment' => 1]);
+    $fetcher(['total_value' => '5']);
 });
 
 it('unknown caster fails through public fetch', function (): void {
@@ -110,13 +216,13 @@ it('unknown caster fails through public fetch', function (): void {
 
 final class MappingContractFetcher extends DataFetcher
 {
-    protected array $fieldMapping = ['total_value' => 'amount'];
+    protected array $fieldMapping = ['total_value' => 'amount', 'first_name' => 'customName'];
     protected array $casters = ['total_value' => 'integer'];
     protected array $excluded = ['hiddenValue'];
 
     public function __invoke(array $row, object $query): array
     {
-        return $this->fetchResults([$row], null, $query)[0];
+        return $this->fetchResults([$row], $query)[0];
     }
 
     public function renameAmount(string $name): void
@@ -124,19 +230,15 @@ final class MappingContractFetcher extends DataFetcher
         $this->fieldMapping['total_value'] = $name;
     }
 
-    protected function getMappedFieldName(string $originalKey): string
+    protected function valueMappers(): array
     {
-        return $originalKey === 'first_name' ? 'customName' : parent::getMappedFieldName($originalKey);
+        return [
+            'first_name' => static fn (string $value): string => strtoupper($value),
+            'total_value' => $this->adjustTotal(...),
+        ];
     }
 
-    protected function mapField(string $originalKey, mixed $value, array $data, ?object $query): mixed
-    {
-        return $originalKey === 'first_name'
-            ? strtoupper($value)
-            : parent::mapField($originalKey, $value, $data, $query);
-    }
-
-    protected function mapTotalValue(int $value, array $data, ?object $query): int
+    private function adjustTotal(int $value, array $data, ?object $query): int
     {
         if ($data['total_value'] !== '5') {
             throw new \LogicException('The mapper must receive the original row.');
@@ -145,9 +247,9 @@ final class MappingContractFetcher extends DataFetcher
         return $value + $query->increment;
     }
 
-    protected function transformData(array $data, ?object $query): array
+    protected function transformData(array $data, ?object $query, array $valueMappers): array
     {
-        return parent::transformData($data, $query) + ['rawTotal' => $data['total_value']];
+        return parent::transformData($data, $query, $valueMappers) + ['rawTotal' => $data['total_value']];
     }
 }
 
@@ -159,7 +261,7 @@ class PlainMappingFetcher extends DataFetcher
 
     public function __invoke(array $row): array
     {
-        return $this->fetchResults([$row], null, null)[0];
+        return $this->fetchResults([$row])[0];
     }
 
     public function enableAmountCaster(): void
@@ -170,9 +272,14 @@ class PlainMappingFetcher extends DataFetcher
 
 final class CustomSnakeMappingFetcher extends PlainMappingFetcher
 {
-    protected function snakeToCamel(string $string): string
+    public function disableCamelCase(): void
     {
-        return 'custom_' . $string;
+        $this->autoMapToCamelCase = false;
+    }
+
+    protected function fieldNameMapper(): ?\Closure
+    {
+        return static fn (string $name): string => 'custom_' . $name;
     }
 }
 
@@ -181,7 +288,7 @@ final class MutableDefaultMappingFetcher extends DataFetcher
 {
     public function __invoke(array $row): array
     {
-        return $this->fetchResults([$row], null, null)[0];
+        return $this->fetchResults([$row])[0];
     }
 
     public function rename(string $from, string $to): void
@@ -226,7 +333,7 @@ final class StatefulNamingFetcher extends DataFetcher
 
     public function __invoke(array $row): array
     {
-        return $this->fetchResults([$row], null, null)[0];
+        return $this->fetchResults([$row])[0];
     }
 
     public function rename(string $from, ?string $to): void
@@ -238,13 +345,34 @@ final class StatefulNamingFetcher extends DataFetcher
         }
     }
 
-    protected function snakeToCamel(string $string): string
+    protected function fieldNameMapper(): ?\Closure
     {
-        return parent::snakeToCamel($string) . '_' . ++$this->calls;
+        return fn (string $name): string => $this->snakeToCamel($name) . '_' . ++$this->calls;
     }
 
-    protected function mapFirstName(string $value): string
+    protected function valueMappers(): array
     {
-        return strtoupper($value);
+        return ['first_name' => static fn (string $value): string => strtoupper($value)];
     }
 }
+
+it('isolates the original input of each mapper even with a reference parameter', function (): void {
+    $fetch = new class($this->createStub(DatabaseInterface::class)) extends DataFetcher {
+        public function __invoke(): iterable
+        {
+            return $this->fetchResults([['a' => 1, 'b' => 2]]);
+        }
+
+        protected function valueMappers(): array
+        {
+            return [
+                'a' => static function (int $value, array &$row): int {
+                    unset($row['b']);
+                    return $value;
+                },
+                'b' => static fn (int $value, array $row): int => $value + 10 * $row['a'],
+            ];
+        }
+    };
+    expect($fetch())->toBe([['a' => 1, 'b' => 12]]);
+});

@@ -8,6 +8,7 @@ use Componenta\Config\ContainerValue;
 use Componenta\DI\LazyServiceFactoryInterface;
 use Componenta\DI\ProxyFactoryInterface;
 use Cycle\Database\DatabaseManager;
+use Cycle\Database\DatabaseProviderInterface;
 use Cycle\Migrations\Config\MigrationConfig;
 use Cycle\Migrations\Migrator;
 use Cycle\Migrations\RepositoryInterface;
@@ -18,7 +19,7 @@ final class MigratorFactory implements LazyServiceFactoryInterface
     {
         return new Migrator(
             $container->service(MigrationConfig::class),
-            $container->service(DatabaseManager::class),
+            self::manager($container),
             $container->service(RepositoryInterface::class),
         );
     }
@@ -29,9 +30,20 @@ final class MigratorFactory implements LazyServiceFactoryInterface
             Migrator::class,
             fn(object $instance) => $instance->__construct(
                 $container->service(MigrationConfig::class),
-                $container->service(DatabaseManager::class),
+                self::manager($container),
                 $container->service(RepositoryInterface::class),
             ),
         );
+    }
+
+    private static function manager(ContainerValue $container): DatabaseManager
+    {
+        $provider = $container->service(DatabaseProviderInterface::class);
+        // Cycle Migrations enumerates databases only for a DatabaseManager.
+        if (!$provider instanceof DatabaseManager) {
+            throw new \LogicException('Migrations require a DatabaseManager as the database provider.');
+        }
+
+        return $provider;
     }
 }

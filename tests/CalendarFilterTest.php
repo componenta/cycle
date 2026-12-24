@@ -4,38 +4,19 @@ declare(strict_types=1);
 
 namespace Componenta\Cycle\Tests;
 
-use Componenta\Config\ConfigFactory;
-use Componenta\Config\Environment;
-use Componenta\Cycle\ConfigProvider;
+use Componenta\Cycle\FilterInterface;
 use Componenta\Cycle\Filter\DateFilter;
 use Componenta\Cycle\Filter\DateTimeBetweenFilter;
 use Componenta\Cycle\Filter\DateTimeFilter;
-use Componenta\Cycle\FilterInterface;
-use Componenta\DI\ContainerFactory;
-use Cycle\Database\DatabaseInterface;
-use Cycle\Database\DatabaseManager;
+use Componenta\Cycle\Tests\Support\DatabaseFixture;
 use Cycle\Database\Injection\Fragment;
 use DateTimeImmutable;
 use InvalidArgumentException;
 
-function calendarFilterDatabase(): DatabaseInterface
-{
-    $settings = ['DB_DRIVER' => 'sqlite', 'DB_NAME' => ':memory:'];
-    foreach (['DRIVER', 'NAME', 'HOST', 'PORT', 'USER', 'PASSWORD', 'SCHEMA', 'TRUST_SERVER_CERTIFICATE'] as $key) {
-        $value = getenv('CYCLE_TEST_DB_' . $key);
-        if ($value !== false) {
-            $settings['DB_' . $key] = $value;
-        }
-    }
-
-    $composition = (new ConfigFactory())->create(new Environment($settings), new ConfigProvider());
-
-    return (new ContainerFactory())->create($composition->config, $composition->dependencies)
-        ->service(DatabaseManager::class)->database();
-}
+require_once __DIR__ . '/Support/DatabaseFixture.php';
 
 it('applies calendar filters on every supported database', function (FilterInterface $filter, array $expected): void {
-    $db = calendarFilterDatabase();
+    $db = DatabaseFixture::database();
     $type = match ($db->getType()) {
         'SQLServer' => 'DATETIME2',
         'Postgres' => 'TIMESTAMP',
@@ -62,12 +43,14 @@ it('applies calendar filters on every supported database', function (FilterInter
     yield 'month range' => [new DateTimeBetweenFilter('created_at', new DateTimeImmutable('2025-01-01'), $date, 'm', 'MONTH'), [1, 2, 3]];
     yield 'date range' => [new DateTimeBetweenFilter('created_at', new DateTimeImmutable('2025-01-01'), $date), [2, 3]];
     yield 'specific dates' => [new DateFilter(['dates' => ['2024-02-29', '2025-02-05']], 'created_at'), [1, 3]];
+    yield 'absent date filter' => [new DateFilter(null), [1, 2, 3, 4]];
+    yield 'empty parsed filter' => [new DateFilter([]), []];
     yield 'empty dates' => [new DateFilter(['dates' => []]), []];
     yield 'calendar range' => [new DateFilter(['from' => '2025-01-05', 'to' => '2025-02-05']), [2, 3]];
 });
 
 it('quotes Unicode calendar columns on every supported database', function (): void {
-    $db = calendarFilterDatabase();
+    $db = DatabaseFixture::database();
     $type = match ($db->getType()) {
         'SQLServer' => 'DATETIME2',
         'Postgres' => 'TIMESTAMP',
@@ -90,7 +73,7 @@ it('quotes Unicode calendar columns on every supported database', function (): v
 });
 
 it('date range includes date only values on both boundaries', function (array $bounds, array $expected): void {
-    $db = calendarFilterDatabase();
+    $db = DatabaseFixture::database();
     $type = $db->getType() === 'SQLite' ? 'TEXT' : 'DATE';
     $query = $db->select('id')->from(new Fragment(
         "(SELECT 1 AS id, CAST('2025-02-04' AS $type) AS created_at "
@@ -110,7 +93,7 @@ it('date range includes date only values on both boundaries', function (array $b
 });
 
 it('rejects invalid calendar dates', function (array $date): void {
-    $query = calendarFilterDatabase()->select('id')->from('records');
+    $query = DatabaseFixture::database()->select('id')->from('records');
     $this->expectException(InvalidArgumentException::class);
     (new DateFilter($date))->apply($query);
 })->with(static function (): iterable {
@@ -123,7 +106,7 @@ it('rejects invalid calendar dates', function (array $date): void {
 
 
 it('includes the complete last four-digit calendar date without overflowing the SQL date range', function (bool $withLowerBound): void {
-    $db = calendarFilterDatabase();
+    $db = DatabaseFixture::database();
     $type = match ($db->getType()) {
         'SQLServer' => 'DATETIME2(7)',
         'Postgres' => 'TIMESTAMP(6)',

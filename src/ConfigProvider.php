@@ -10,13 +10,13 @@ use Componenta\Cycle\Factory\CoreFactoryFactory;
 use Componenta\Cycle\Factory\DatabaseConfigFactory;
 use Componenta\Cycle\Factory\DatabaseFactory;
 use Componenta\Cycle\Factory\DatabaseManagerFactory;
-use Componenta\Cycle\Factory\EntityManagerFactory;
 use Componenta\Cycle\Factory\MigrationConfigFactory;
 use Componenta\Cycle\Factory\MigrationRepositoryFactory;
 use Componenta\Cycle\Factory\MigratorFactory;
 use Componenta\Cycle\Factory\ORMFactory;
 use Componenta\Cycle\Factory\SchemaFactory;
 use Componenta\Cycle\Internal\LazyUuidFactory;
+use Componenta\Cycle\Internal\Orm\BinaryUuid;
 use Componenta\Cycle\Typecast\UuidTypecast;
 use Componenta\Identity\UuidFactory;
 use Componenta\Identity\UuidFactoryInterface;
@@ -28,8 +28,6 @@ use Cycle\Migrations\Config\MigrationConfig;
 use Cycle\Migrations\FileRepository;
 use Cycle\Migrations\Migrator;
 use Cycle\Migrations\RepositoryInterface;
-use Cycle\ORM\EntityManager;
-use Cycle\ORM\EntityManagerInterface;
 use Cycle\ORM\ORM;
 use Cycle\ORM\ORMInterface;
 use Cycle\ORM\SchemaInterface;
@@ -47,7 +45,6 @@ class ConfigProvider extends \Componenta\Config\ConfigProvider
 
             // ORM
             ORM::class => ORMFactory::class,
-            EntityManager::class => EntityManagerFactory::class,
             CoreFactory::class => CoreFactoryFactory::class,
             SchemaInterface::class => SchemaFactory::class,
             UuidTypecast::class => static fn (ContainerValue $container, array $context = []): UuidTypecast => new UuidTypecast(
@@ -55,7 +52,8 @@ class ConfigProvider extends \Componenta\Config\ConfigProvider
                     static fn (): UuidFactoryInterface => $container->findService(UuidFactoryInterface::class)
                         ?? new UuidFactory(),
                 ),
-                binaryLob: in_array(($context['database'] ?? null)?->getType(), ['Postgres', 'SQLServer'], true),
+                binaryLob: ($context['database'] ?? null) instanceof DatabaseInterface
+                    && BinaryUuid::usesLob($context['database']->getType()),
             ),
 
             // Migrations
@@ -70,7 +68,6 @@ class ConfigProvider extends \Componenta\Config\ConfigProvider
         return [
             DatabaseProviderInterface::class => DatabaseManager::class,
             ORMInterface::class => ORM::class,
-            EntityManagerInterface::class => EntityManager::class,
             RepositoryInterface::class => FileRepository::class,
         ];
     }
@@ -81,8 +78,6 @@ class ConfigProvider extends \Componenta\Config\ConfigProvider
             ConfigKey::ROOT => [
                 ConfigKey::BINDINGS => [
                     UuidTypecast::class,
-                    ORMInterface::class,
-                    EntityManagerInterface::class,
                     LazyGhostEntityFactory::class,
                 ],
 
