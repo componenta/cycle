@@ -37,7 +37,7 @@ it('rejects empty or invalid stored dates without normalizing them', function (s
     $cast = new CarbonTypecast();
     $cast->setRules(['at' => 'carbon']);
     expect(fn () => $cast->cast(['at' => $input]))->toThrow(\InvalidArgumentException::class);
-})->with(['', '  ', '2026-02-30 00:00:00']);
+})->with(['', '  ', '2026-02-30 00:00:00', 'tomorrow', 'next Monday', '12:30:00']);
 
 it('preserves microseconds on writes from every supported date object without mutating it', function (string $class): void {
     $typecast = new CarbonTypecast();

@@ -104,7 +104,7 @@ it('rejects invalid mapper registrations even for empty results', function (arra
     'numeric input name' => [[static fn () => null]],
 ]);
 
-it('mapping preserves custom hooks and caster order', function (): void {
+it('mapping preserves custom hooks and caster order', function (bool $referenced): void {
     $caster = $this->createStub(CasterInterface::class);
     $caster->method('cast')->willReturnCallback(static fn(mixed $value): int => (int) $value);
     $provider = $this->createStub(CasterProviderInterface::class);
@@ -113,13 +113,17 @@ it('mapping preserves custom hooks and caster order', function (): void {
     $fetcher = new MappingContractFetcher($this->createStub(DatabaseInterface::class), $provider);
     $query = (object) ['increment' => 2];
     $row = ['total_value' => '5', 'hidden_value' => 'hidden', 'first_name' => 'Alice'];
+    $total = '5';
+    if ($referenced) {
+        $row['total_value'] = &$total;
+    }
 
     expect($fetcher($row, $query))->toBe([
         'amount' => 7,
         'customName' => 'ALICE',
         'rawTotal' => '5',
-    ]);
-});
+    ])->and($total)->toBe('5');
+})->with(['literal row' => false, 'referenced field' => true]);
 
 it('mapping uses current configuration and clone state', function (): void {
     $caster = $this->createStub(CasterInterface::class);

@@ -41,8 +41,14 @@ final class CarbonTypecast implements CastableInterface, UncastableInterface
                 if (!is_string($value) && !is_int($value) && !is_float($value) && !$value instanceof \DateTimeInterface) {
                     throw new \InvalidArgumentException('Unsupported Carbon timestamp.');
                 }
-                if (is_string($value) && (trim($value) === '' || date_parse($value)['warning_count'] > 0)) {
-                    throw new \InvalidArgumentException('Invalid stored Carbon timestamp.');
+                if (is_string($value)) {
+                    $parts = date_parse($value);
+                    $absoluteDate = $parts['year'] !== false && $parts['month'] !== false && $parts['day'] !== false
+                        && !isset($parts['relative']);
+                    $unixTimestamp = preg_match('/\A@-?\d+(?:\.\d+)?\z/', $value) === 1;
+                    if ($parts['warning_count'] > 0 || $parts['error_count'] > 0 || (!$absoluteDate && !$unixTimestamp)) {
+                        throw new \InvalidArgumentException('Invalid stored Carbon timestamp.');
+                    }
                 }
                 $data[$column] = CarbonImmutable::parse($value, 'UTC')->utc();
             }

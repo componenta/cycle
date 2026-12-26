@@ -48,6 +48,15 @@ final class RowMapper
      */
     public function values(array $row, ?object $query, array $casters, array $mappers): array
     {
+        $referenced = [];
+        foreach ($row as $key => $value) {
+            if (\ReflectionReference::fromArrayElement($row, $key) !== null) {
+                $referenced[$key] = $value;
+            }
+        }
+        if ($referenced !== []) {
+            $row = array_replace($row, $referenced);
+        }
         $values = $row;
         foreach ($casters as $key => $name) {
             if (array_key_exists($key, $row)) {
